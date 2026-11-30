@@ -8,6 +8,22 @@ went to; a crate not named in an entry did not change in it.
 Dates are the day the tag was cut. Anything under **Unreleased** is on
 `main` and is not on crates.io yet.
 
+## Unreleased
+
+### What a transition does stands in the place of the library's `effect`
+
+`sysmlv2-semantics`
+
+- A transition's trigger, guard and effect redefine
+  `TransitionAction::accepter`, `guard` and `effect`, as
+  `checkTransitionUsageTransitionFeatureSpecialization` asks and the
+  specification's expansion of a transition writes them. The notation
+  writes none of the three, and none was implied: what subsets the
+  transition -- `fires(l.life.remind)`, where `remind` does `do notify`
+  or `do send x to p` -- inherited the transition's own `effect` and
+  the library's beside it, and was reported as two members of one name.
+  The pilot implementation accepts the model, and so does this now.
+
 ## 2026-11-25
 
 Published: `sysmlv2-syntax` **0.1.4**, `sysmlv2-model` **0.1.3**,
