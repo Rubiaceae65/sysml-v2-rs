@@ -10,6 +10,22 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A reserved word where a usage is named is an error
+
+`sysmlv2-syntax`
+
+- A usage named after a reserved word -- `ref action join : A;`,
+  `attribute to : Integer;`, `in to : T;` -- was read as a usage with no
+  name, the word taken as one more keyword of the declaration, and for
+  some words as another kind of element (`attribute accept : Integer;`
+  as an accept action). Nothing was said; the pilot implementation
+  refuses each ("no viable alternative at input"). It is now the error a
+  definition named so already had: `` `join` is reserved; write
+  `'join'` to use it as a name ``. The keywords the language does write
+  there (`state parallel { }`, `action accept : S;`, `action
+  terminate;`, `then merge;`, `return part : E;`, `attribute ordered :
+  T;`, `succession first [0..1] a then b;`) are read as before.
+
 ### What a transition does stands in the place of the library's `effect`
 
 `sysmlv2-semantics`
