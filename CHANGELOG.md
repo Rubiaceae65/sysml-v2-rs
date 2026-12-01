@@ -10,6 +10,24 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A usage typed by something of the wrong kind is reported
+
+`sysmlv2-semantics`
+
+- `check_rules` asks what the abstract syntax holds the types of a usage
+  to where it narrows `type` by redefinition and no OCL constraint says
+  so: `Usage::definition : Classifier {redefines type}`,
+  `OccurrenceUsage::occurrenceDefinition : Class {redefines
+  definition}`, and the rows for attributes, enumerations, ports,
+  interfaces, allocations, actions, calculations and cases. A part
+  typed by an attribute -- what `ref part station : 'thing';` is when
+  the namespace it is declared in has an attribute `thing`, since a
+  member hides what is further out -- was a model with no violation;
+  the pilot implementation refuses it ("An occurrence, item or part
+  must be typed by occurrence definitions"). Each row is reported under
+  the name of the property, of what the usage is typed by in its own
+  declaration.
+
 ### A reserved word where a usage is named is an error
 
 `sysmlv2-syntax`
