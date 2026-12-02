@@ -2348,7 +2348,10 @@ mod tests {
         holds(&mut ws);
         // a copy starts from what was entered, and enters what it makes
         let mut copy = ws.clone();
-        ws.add_file("late.sysml", "package Late { part def Wheel; part w : Wheel; }");
+        ws.add_file(
+            "late.sysml",
+            "package Late { part def Wheel; part w : Wheel; }",
+        );
         ws.resolve_all();
         assert_eq!(holds(&mut ws), 9);
         let late = ws.named_globally("Late::Wheel").expect("declared since");
