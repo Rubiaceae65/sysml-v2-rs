@@ -10,6 +10,38 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### Reading and checking a model does less work for the same answers
+
+`sysmlv2-model`, `sysmlv2-semantics`
+
+Seven changes to what a read and a check do per call. None changes
+what is built, resolved or reported: each is held to what it replaces
+by a test. Measured on one thread, the standard library read from text
+each time: a model of 30 lines beside 1,750 lines of libraries of its
+own, parsed, resolved whole and checked, went from 442 ms to 274 ms of
+processor time; a model of 1,500 lines beside the same libraries from
+1,033 ms to 512 ms.
+
+- `ElementKind::is_a` reads a table the generator writes, a row of
+  bits per metaclass, and no longer searches the list of ancestors.
+- `ElementKind::feature` reads a table made the first time it is asked,
+  per metaclass by name, and no longer walks the metaclass and each
+  ancestor comparing names.
+- `Model::maybe` reads the property off the element and does not ask
+  the metaclass first: `set` is the only writer and refuses a property
+  the metaclass does not declare, so one held is one declared.
+- The builder looks for a keyword on a declaration among its tokens
+  where they are; it gathered them into a list for every question.
+- `check_rules` reads the OCL of the constraints once per process, as
+  the derivations and operations already were. This one is small: the
+  180 constraints parse in half a millisecond.
+- `check_rules` closes the set of metaclasses a model builds upwards
+  once per check; a `selectByKind` that kept nothing walked every
+  metaclass of the model to learn whether any is of the kind wanted.
+- `named_globally` takes its candidates from an index of the elements
+  by the name they declare, entered as the model grows; each name not
+  asked before was a scan of every element.
+
 ### A usage typed by something of the wrong kind is reported
 
 `sysmlv2-semantics`
