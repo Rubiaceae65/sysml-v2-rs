@@ -85,6 +85,51 @@ fn operations() -> &'static [Defined] {
     })
 }
 
+/// Every constraint the check asks of a model, as it reads it: the
+/// specification's and the rows of `TYPINGS`, each with its expression after
+/// the repairs `closed` makes, or, where it is not run, nothing and why.
+pub fn parsed_constraints() -> impl Iterator<
+    Item = (
+        &'static sysml_model::Rule,
+        Option<&'static Expr>,
+        Option<&'static str>,
+    ),
+> {
+    constraints()
+        .iter()
+        .map(|(rule, expr, why)| (*rule, expr.as_ref(), *why))
+}
+
+/// Every derivation the check reads, as it reads it: the metaclass, the
+/// property derived, and the expression. A derivation the parser cannot
+/// read is not among them.
+pub fn parsed_derivations() -> impl Iterator<Item = (ElementKind, &'static str, &'static Expr)> {
+    derivations()
+        .iter()
+        .map(|(kind, name, expr)| (*kind, name.as_str(), expr))
+}
+
+/// Every operation the check reads, as it reads it: the metaclass, the
+/// name, the parameters and the body. An operation the parser cannot read
+/// is not among them.
+pub fn parsed_operations() -> impl Iterator<
+    Item = (
+        ElementKind,
+        &'static str,
+        &'static [&'static str],
+        &'static Expr,
+    ),
+> {
+    operations().iter().map(|defined| {
+        (
+            defined.of,
+            defined.called,
+            defined.parameters,
+            &defined.body,
+        )
+    })
+}
+
 /// Every constraint that is asked of a model, read: the specification's
 /// and the rows of [`TYPINGS`], each with its expression, or with why it
 /// is not run.
@@ -227,7 +272,7 @@ const WRITTEN_FLAGS: [&str; 2] = ["isImplied", "isImpliedIncluded"];
 /// the constraint's own words, and running them would report a sound model
 /// as violating. Each of these is read as meant where the body calls it,
 /// which is the only place a name belonging to nothing can appear.
-const MISSPELLED: [(&str, &str); 13] = [
+pub const MISSPELLED: [(&str, &str); 13] = [
     ("excludedType", "excludedTypes"),
     ("referencedFeaureTarget", "referencedFeatureTarget"),
     ("oclisKindOf", "oclIsKindOf"),
@@ -267,7 +312,7 @@ const MISSPELLED: [(&str, &str); 13] = [
 /// Kept apart from the names above because they are looked up somewhere
 /// else: `Action` is an ordinary enough word that repairing it wherever a
 /// body binds one would be a much broader claim.
-const MISNAMED: [(&str, &str); 6] = [
+pub const MISNAMED: [(&str, &str); 6] = [
     ("RequiremenCaseRequirementDefinition", "RequirementUsage"),
     ("StakholderMembership", "StakeholderMembership"),
     ("AStakholderMembership", "StakeholderMembership"),
@@ -1242,6 +1287,33 @@ impl Workspace {
         }
     }
 
+    /// What the property `name` of each element comes to, as the
+    /// constraints read it: what the model holds, what the specification
+    /// derives (by its own derivation where it states one, and otherwise as
+    /// this crate works it out), or [`Val::Unknown`] with why it cannot be
+    /// said.
+    pub fn property_values(
+        &mut self,
+        name: &str,
+        of: impl IntoIterator<Item = ElementId>,
+    ) -> Vec<(ElementId, Val)> {
+        let present = with_what_they_are(self.model().ids().map(|it| self.model().kind(it)));
+        let mut scope = Scope {
+            ws: self,
+            bound: HashMap::new(),
+            self_: Val::Null,
+            implicit: None,
+            depth: 0,
+            present: &present,
+        };
+        of.into_iter()
+            .map(|elem| {
+                scope.self_ = Val::Elem(elem);
+                (elem, scope.navigate(&Val::Elem(elem), name))
+            })
+            .collect()
+    }
+
     /// Evaluate one constraint of one element: whether it holds, or why
     /// this model cannot say.
     fn holds(
@@ -1270,19 +1342,24 @@ impl Workspace {
 
 /// What an OCL expression comes to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Val {
+pub enum Val {
     /// Nothing here can answer: a property the abstract syntax has and
     /// this model does not, or an operation not implemented. Carries
     /// what could not be answered, for the report.
     Unknown(String),
+    /// `null`: nothing.
     Null,
+    /// A truth value.
     Bool(bool),
+    /// A whole number.
     Int(i64),
+    /// A text, and a literal of an enumeration by its name.
     Str(String),
     /// `*`, the unbounded end of a multiplicity: equal to itself and to
     /// no number, which is what the bounds of a multiplicity are
     /// compared for.
     Unlimited,
+    /// An element of the model.
     Elem(ElementId),
     /// A membership the model keeps as containment rather than as an
     /// element: the standard owns every member through one, and this
@@ -1290,9 +1367,13 @@ enum Val {
     /// member itself. Put back together here, of the pair it relates,
     /// the way an interchange writer puts it back together.
     Membership {
+        /// The namespace the membership is of.
         owner: ElementId,
+        /// The element it makes a member of it.
         member: ElementId,
     },
+    /// A collection, its elements in the order they came: what a property
+    /// of many values holds, and what most collection operations answer.
     Set(Vec<Val>),
     /// A collection in no order -- a `Set` or a `Bag` -- whose elements
     /// are still kept in the order they arrived, for whatever reads the

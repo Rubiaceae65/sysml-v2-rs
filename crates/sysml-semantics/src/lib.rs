@@ -57,7 +57,7 @@ mod imports;
 mod inherit;
 mod lookup;
 mod navigate;
-mod ocl;
+pub mod ocl;
 mod reify;
 mod resolve;
 /// The well-formedness constraints the specification states in OCL,

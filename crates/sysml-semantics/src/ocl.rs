@@ -9,9 +9,12 @@
 
 /// One OCL expression.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Expr {
+pub enum Expr {
+    /// `null`.
     Null,
+    /// `true` or `false`.
     Bool(bool),
+    /// A whole number.
     Int(i64),
     /// `'select'`, and the library names `specializesFromLibrary` takes.
     Str(String),
@@ -29,7 +32,9 @@ pub(crate) enum Expr {
     /// order: an `OrderedSet` and a `Sequence` are, a `Set` and a `Bag`
     /// are not, and two of those are equal holding the same in any order.
     Collection(Vec<Expr>, bool),
+    /// `not e`.
     Not(Box<Expr>),
+    /// `a op b`.
     Binary(Op, Box<Expr>, Box<Expr>),
     /// `if c then a else b endif`.
     If(Box<Expr>, Box<Expr>, Box<Expr>),
@@ -42,9 +47,13 @@ pub(crate) enum Expr {
     /// is about. `arrow` tells a collection operation from a call on
     /// what the target is.
     Call {
+        /// What it is called on; nothing for a bare `f()`.
         target: Option<Box<Expr>>,
+        /// `->` rather than `.`.
         arrow: bool,
+        /// The operation's name.
         name: String,
+        /// The arguments, in order.
         args: Vec<Expr>,
         /// `->forAll(b | ...)`: the name bound over each element, and
         /// the body it is bound in.
@@ -52,29 +61,41 @@ pub(crate) enum Expr {
     },
 }
 
+/// A binary operator of OCL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Op {
+pub enum Op {
+    /// `=`
     Eq,
+    /// `<>`
     Ne,
+    /// `<`
     Lt,
+    /// `<=`
     Le,
+    /// `>`
     Gt,
+    /// `>=`
     Ge,
+    /// `-`
     Sub,
     /// `owningNamespace.qualifiedName + '::' + escapedName()`, which is
     /// how a qualified name is put together and how a path is written.
     Add,
     /// `2..n`, which the one rule that counts a chain writes.
     Range,
+    /// `and`
     And,
+    /// `or`
     Or,
+    /// `xor`
     Xor,
+    /// `implies`
     Implies,
 }
 
 /// Parse one constraint. The error says where, because the only reader
 /// of it is whoever is adding a rule the parser has not met.
-pub(crate) fn parse(source: &str) -> Result<Expr, String> {
+pub fn parse(source: &str) -> Result<Expr, String> {
     let tokens = lex(source)?;
     let mut parser = Parser { tokens, at: 0 };
     let expr = parser.expression()?;
