@@ -563,8 +563,8 @@ pub fn end_reaches(model: &Model, end: ElementId) -> Vec<ElementId> {
 pub use build::BUILT_FLAGS;
 pub use build::{build_into, build_model, Built};
 pub use generated::{
-    ElementKind, EnumType, FeatureMeta, FeatureType, Operation, PrimitiveType, Rule, DERIVATIONS,
-    OPERATIONS, RULES,
+    ElementKind, EnumType, FeatureMeta, FeatureType, Operation, PrimitiveType, Rule, CHECKS,
+    DERIVATIONS, OPERATIONS, RULES,
 };
 
 /// Whether a value has the shape the metamodel gives a property.

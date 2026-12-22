@@ -129,3 +129,22 @@ fn every_enum_literal_round_trips() {
     roundtrip!(T, [T::Guard, T::Effect, T::Trigger]);
     roundtrip!(G, [G::When, G::At, G::After]);
 }
+
+#[test]
+fn every_semantic_constraint_is_handed_out() {
+    // KerML.xmi states 80 `check*` constraints and SysML.xmi 128; none is
+    // a `validate*` or `derive*` rule, and each names the metaclass it is
+    // written inside.
+    assert_eq!(sysml_model::CHECKS.len(), 208);
+    for rule in sysml_model::CHECKS {
+        assert!(rule.name.starts_with("check"), "{}", rule.name);
+        assert!(!rule.ocl.is_empty(), "{}", rule.name);
+        assert!(sysml_model::RULES.iter().all(|it| it.name != rule.name));
+        assert!(sysml_model::DERIVATIONS.iter().all(|it| it.name != rule.name));
+    }
+    let library = sysml_model::CHECKS
+        .iter()
+        .find(|it| it.name == "checkTypeSpecialization")
+        .expect("the first specialization constraint of KerML");
+    assert_eq!(library.ocl, "specializesFromLibrary('Base::Anything')");
+}

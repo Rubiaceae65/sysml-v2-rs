@@ -102,11 +102,13 @@ pub fn generate_source(kerml_xmi: &str, sysml_xmi: &str) -> String {
         collect_classifiers(&doc, &ids, &mut classes, &mut enums);
     }
     let (mut rules, mut derivations) = (Vec::new(), Vec::new());
+    let mut checks = Vec::new();
     let mut operations = Vec::new();
     for xml in [kerml_xmi, sysml_xmi] {
         let doc = roxmltree::Document::parse(xml).expect("invalid XMI");
         collect_rules(&doc, xml, "validate", &mut rules);
         collect_rules(&doc, xml, "derive", &mut derivations);
+        collect_rules(&doc, xml, "check", &mut checks);
         collect_operations(&doc, xml, &mut operations);
     }
 
@@ -126,6 +128,7 @@ pub fn generate_source(kerml_xmi: &str, sysml_xmi: &str) -> String {
         &ancestors,
         &rules,
         &derivations,
+        &checks,
         &operations,
     )
 }
@@ -521,6 +524,7 @@ fn generate(
     ancestors: &BTreeMap<String, Vec<String>>,
     rules: &[Rule],
     derivations: &[Rule],
+    checks: &[Rule],
     operations: &[Operation],
 ) -> String {
     let mut o = String::new();
@@ -948,6 +952,7 @@ fn generate(
     accessors(classes, enums, w);
     constraints(rules, w);
     derivations_of(derivations, w);
+    checks_of(checks, w);
     operations_of(operations, w);
 
     o
@@ -1011,6 +1016,34 @@ fn derivations_of(derivations: &[Rule], w: &mut String) {
     )
     .unwrap();
     for rule in derivations {
+        writeln!(w, "    Rule {{").unwrap();
+        writeln!(w, "        name: {:?},", rule.name).unwrap();
+        writeln!(w, "        metaclass: ElementKind::{},", rule.metaclass).unwrap();
+        writeln!(w, "        ocl: {:?},", rule.ocl).unwrap();
+        writeln!(w, "        says: {:?},", rule.says).unwrap();
+        writeln!(w, "    }},").unwrap();
+    }
+    writeln!(w, "];").unwrap();
+}
+
+/// The semantic constraints of the abstract syntax, as data.
+///
+/// The `check*` rules say which relationships a model must have for its
+/// meaning to be the one the Kernel Semantic Library gives it -- most of
+/// them that an element of some metaclass specializes some library type.
+/// A tool may report them or supply what they ask for; either way it
+/// needs their text, so it is carried across verbatim like the rest.
+fn checks_of(checks: &[Rule], w: &mut String) {
+    writeln!(
+        w,
+        "\n/// The semantic constraints of the abstract syntax (`check*`), as\n\
+         /// the specification states them, in the order it states them. Same\n\
+         /// shape as a [`Rule`]. A model as written need not satisfy them: a\n\
+         /// tool may report them, or satisfy them by implied relationships.\n\
+         pub const CHECKS: &[Rule] = &["
+    )
+    .unwrap();
+    for rule in checks {
         writeln!(w, "    Rule {{").unwrap();
         writeln!(w, "        name: {:?},", rule.name).unwrap();
         writeln!(w, "        metaclass: ElementKind::{},", rule.metaclass).unwrap();
