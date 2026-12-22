@@ -140,7 +140,9 @@ fn every_semantic_constraint_is_handed_out() {
         assert!(rule.name.starts_with("check"), "{}", rule.name);
         assert!(!rule.ocl.is_empty(), "{}", rule.name);
         assert!(sysml_model::RULES.iter().all(|it| it.name != rule.name));
-        assert!(sysml_model::DERIVATIONS.iter().all(|it| it.name != rule.name));
+        assert!(sysml_model::DERIVATIONS
+            .iter()
+            .all(|it| it.name != rule.name));
     }
     let library = sysml_model::CHECKS
         .iter()
