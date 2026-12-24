@@ -88,13 +88,13 @@ fn generates_a_minimal_metamodel() {
     assert!(code.contains("ElementKind::Sub => &[ElementKind::Thing]"));
     assert!(code.contains("FeatureType::Enumeration(EnumType::Color)"));
     assert!(code.contains(
-        r#"FeatureMeta { name: "items", ty: FeatureType::Class(ElementKind::Thing), many: true, derived: true, default: None, redefines: None, lower: 1, upper: None, ordered: false, unique: true, union: false, initial: None, redefined: &[], subsets: &[], opposite: None }"#
+        r#"FeatureMeta { name: "items", ty: FeatureType::Class(ElementKind::Thing), many: true, derived: true, default: None, redefines: None, lower: 1, upper: None, ordered: false, unique: true, id: false, union: false, initial: None, redefined: &[], subsets: &[], opposite: None }"#
     ));
     // `<redefinedProperty xmi:idref="Thing-flag"/>` -- a model holds the
     // redefining name, so what it redefines is carried alongside for a
     // reader asking under the older one
     assert!(code.contains(
-        r#"FeatureMeta { name: "kind", ty: FeatureType::Enumeration(EnumType::Color), many: false, derived: false, default: None, redefines: Some("flag"), lower: 1, upper: Some(1), ordered: false, unique: true, union: false, initial: None, redefined: &[PropertyRef { metaclass: ElementKind::Thing, name: "flag" }], subsets: &[], opposite: None }"#
+        r#"FeatureMeta { name: "kind", ty: FeatureType::Enumeration(EnumType::Color), many: false, derived: false, default: None, redefines: Some("flag"), lower: 1, upper: Some(1), ordered: false, unique: true, id: false, union: false, initial: None, redefined: &[PropertyRef { metaclass: ElementKind::Thing, name: "flag" }], subsets: &[], opposite: None }"#
     ));
     assert!(code.contains(r#"Color::Red => "red""#));
     // the metamodel's features as typed accessors, one per shape
@@ -141,7 +141,7 @@ fn a_metaclass_added_to_the_metamodel_is_in_the_table() {
     let code = sysml_model::codegen::generate_source(&kerml, &sysml);
     assert!(code.contains("ElementKind::Newcomer => &[ElementKind::Subsetting]"));
     assert!(code.contains(
-        r#"FeatureMeta { name: "pair", ty: FeatureType::Class(ElementKind::Feature), many: true, derived: false, default: None, redefines: Some("subsettedFeature"), lower: 0, upper: Some(7), ordered: true, unique: false, union: false, initial: None, redefined: &[PropertyRef { metaclass: ElementKind::Subsetting, name: "subsettedFeature" }], subsets: &[PropertyRef { metaclass: ElementKind::Relationship, name: "target" }], opposite: Some(PropertyRef { metaclass: ElementKind::Feature, name: "pairedBy" }) }"#
+        r#"FeatureMeta { name: "pair", ty: FeatureType::Class(ElementKind::Feature), many: true, derived: false, default: None, redefines: Some("subsettedFeature"), lower: 0, upper: Some(7), ordered: true, unique: false, id: false, union: false, initial: None, redefined: &[PropertyRef { metaclass: ElementKind::Subsetting, name: "subsettedFeature" }], subsets: &[PropertyRef { metaclass: ElementKind::Relationship, name: "target" }], opposite: Some(PropertyRef { metaclass: ElementKind::Feature, name: "pairedBy" }) }"#
     ));
     // the end the association owns is of the class at the other end
     assert!(code.contains(

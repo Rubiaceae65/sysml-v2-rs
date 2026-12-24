@@ -51,6 +51,8 @@ struct Feature {
     upper: Option<u32>,
     ordered: bool,
     unique: bool,
+    /// Whether its value tells one instance from every other.
+    id: bool,
     /// Whether it is the union of the properties that subset it.
     union: bool,
     /// The default the metamodel writes, whatever its type, and nothing
@@ -645,6 +647,7 @@ fn parse_feature(attr: &roxmltree::Node, ids: &Ids) -> Feature {
         upper: (upper != "-1").then(|| number(upper)),
         ordered: attr.attribute("isOrdered") == Some("true"),
         unique: attr.attribute("isUnique") != Some("false"),
+        id: attr.attribute("isID") == Some("true"),
         union: attr.attribute("isDerivedUnion") == Some("true"),
         initial,
         redefined,
@@ -749,7 +752,7 @@ fn feature_meta(f: &Feature, enums: &BTreeMap<String, Enum>) -> String {
         .map_or("None".to_string(), |it| format!("Some({})", property(it)));
     format!(
         "FeatureMeta {{ name: {:?}, ty: {ty}, many: {}, derived: {}, default: {:?}, \
-         redefines: {:?}, lower: {}, upper: {:?}, ordered: {}, unique: {}, union: {}, \
+         redefines: {:?}, lower: {}, upper: {:?}, ordered: {}, unique: {}, id: {}, union: {}, \
          initial: {initial}, redefined: {}, subsets: {}, opposite: {opposite} }}",
         f.name,
         f.many,
@@ -760,6 +763,7 @@ fn feature_meta(f: &Feature, enums: &BTreeMap<String, Enum>) -> String {
         f.upper,
         f.ordered,
         f.unique,
+        f.id,
         f.union,
         properties(&f.redefined),
         properties(&f.subsets),
@@ -1113,6 +1117,9 @@ fn generate(
          \x20   pub ordered: bool,\n\
          \x20   /// Whether it holds no value twice.\n\
          \x20   pub unique: bool,\n\
+         \x20   /// Whether its value tells one element from every other: of\n\
+         \x20   /// `elementId` alone.\n\
+         \x20   pub id: bool,\n\
          \x20   /// Whether it is the union of the properties that subset it.\n\
          \x20   pub union: bool,\n\
          \x20   /// The default the metamodel writes, of whatever type, and nothing\n\

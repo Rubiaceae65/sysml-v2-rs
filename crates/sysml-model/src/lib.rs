@@ -27,6 +27,7 @@ mod build;
 /// `codegen` feature: it is a development tool, not part of the model.
 #[cfg(feature = "codegen")]
 pub mod codegen;
+mod stored;
 #[rustfmt::skip]
 pub mod generated;
 

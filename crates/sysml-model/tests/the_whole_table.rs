@@ -117,6 +117,7 @@ fn all_the_files_say_of_a_property_is_in_the_table() {
         assert_eq!(meta.derived, flag("isDerived") == Some("true"), "{id}");
         assert_eq!(meta.ordered, flag("isOrdered") == Some("true"), "{id}");
         assert_eq!(meta.unique, flag("isUnique") != Some("false"), "{id}");
+        assert_eq!(meta.id, flag("isID") == Some("true"), "{id}");
         assert_eq!(meta.union, flag("isDerivedUnion") == Some("true"), "{id}");
         for attribute in node.attributes() {
             assert!(
@@ -128,8 +129,6 @@ fn all_the_files_say_of_a_property_is_in_the_table() {
                     "isOrdered",
                     "isUnique",
                     "isDerivedUnion",
-                    // `elementId` alone: which property tells one element
-                    // from another is what the crate is built on
                     "isID",
                 ]
                 .contains(&attribute.name()),
@@ -254,4 +253,50 @@ fn what_redefines_or_subsets_is_no_wider() {
         }
     }
     assert!(wider.is_empty(), "{wider:?}");
+}
+
+/// What a model states of an element: for every metaclass, the features
+/// that are neither worked out nor said by another one, and no more. A
+/// feature left out is found again from one that is kept.
+#[test]
+fn what_is_stored_is_what_nothing_else_says() {
+    let mut kept = std::collections::BTreeSet::new();
+    for &kind in ELEMENT_KINDS {
+        let lineage = || std::iter::once(kind).chain(kind.ancestors().iter().copied());
+        let declared: Vec<_> = lineage()
+            .flat_map(|of| of.own_features().iter().map(move |meta| (of, meta)))
+            .collect();
+        let stored = kind.stored_features();
+        for (of, meta) in &declared {
+            let is_kept = stored
+                .iter()
+                .any(|it| (it.metaclass, it.name) == (*of, meta.name));
+            let redefined = declared.iter().any(|(_, by)| {
+                by.redefined
+                    .iter()
+                    .any(|it| (it.metaclass, it.name) == (*of, meta.name))
+            });
+            let way_back = meta.opposite.is_some_and(|back| {
+                let back = back
+                    .metaclass
+                    .own_features()
+                    .iter()
+                    .find(|it| it.name == back.name);
+                !meta.ordered && back.is_some_and(|back| back.ordered && !back.derived)
+            });
+            let otherwise = meta.derived || meta.id || redefined || way_back;
+            assert_eq!(is_kept, !otherwise, "{kind:?}: {of:?}::{}", meta.name);
+        }
+        // no two of them have one name: a name asked of an element has
+        // one answer
+        let names: std::collections::BTreeSet<_> = stored.iter().map(|it| it.name).collect();
+        assert_eq!(names.len(), stored.len(), "{kind:?}");
+        kept.extend(stored.iter().map(|it| (it.metaclass, it.name)));
+    }
+    // the two ways to own are kept from the owner's side, in its order
+    assert!(kept.contains(&(ElementKind::Element, "ownedRelationship")));
+    assert!(kept.contains(&(ElementKind::Relationship, "ownedRelatedElement")));
+    assert!(!kept.contains(&(ElementKind::Element, "owningRelationship")));
+    assert!(!kept.contains(&(ElementKind::Relationship, "owningRelatedElement")));
+    eprintln!("{} stored: {kept:?}", kept.len());
 }
