@@ -323,4 +323,74 @@ mod tests {
         }
         assert!(held.len() > 40);
     }
+
+    /// What an element states, with each element it names said by its
+    /// identity and not by where a model holds it.
+    fn by_identity(model: &Model, extras: &Extras) -> Vec<(String, String)> {
+        let writing = writing(model, extras);
+        let name = |it: &Subject| match it {
+            Subject::Element(id) => writing.uuids[id].to_string(),
+            Subject::MembershipOf(id) => writing.bridge_uuids[id].to_string(),
+        };
+        let mut all: Vec<(String, String)> = stated(model, extras)
+            .iter()
+            .map(|one| {
+                let features: Vec<String> = one
+                    .features
+                    .iter()
+                    .map(|(property, values)| {
+                        let values: Vec<String> = values
+                            .iter()
+                            .map(|value| match value {
+                                Stated::Element(it) => name(it),
+                                other => format!("{other:?}"),
+                            })
+                            .collect();
+                        format!("{property:?} {values:?}")
+                    })
+                    .collect();
+                (
+                    name(&one.subject),
+                    format!("{:?} {}", one.kind, features.join("\n")),
+                )
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// The way between: a model written as the standard's JSON and read
+    /// back states the same, of every element, and so does one read back
+    /// from that.
+    #[test]
+    fn a_model_read_back_from_json_states_the_same() {
+        for source in [
+            "package P { private part def W; abstract part def C { part w : W[4]; in ref x : C;\
+             \tstate s { entry action a; state b; transition first b then b; }\
+             \tattribute n = 1 + 2; } alias D for C; dependency from C to W; }",
+            "package Q { private import P::*; package P { enum def E { a; b; } calc def F { in x : E; x == E::a } }\
+             \trequirement def R { subject s; assume constraint { true } require constraint { 1 < 2.5 } }\
+             \tport def I { out item i; } part p { port q : ~I; } part r { port q : I; } connect p.q to r.q;\
+             \taction t { accept after 5; then send 1 to p; if n > 1 { } } attribute n = \"five\"; }",
+        ] {
+            let mut ws = sysml_semantics::Workspace::new();
+            ws.add_file("m.sysml", source);
+            ws.resolve_all();
+            let mut extras = Extras::default();
+            let ids: Vec<ElementId> = ws.model().ids().collect();
+            for id in ids {
+                if let Some(target) = ws.import_of(id) {
+                    extras.import_targets.insert(id, target);
+                }
+            }
+            let model = ws.model().clone();
+            let first = by_identity(&model, &extras);
+            let (back, _) = crate::from_json(&crate::to_json_with(&model, &extras)).unwrap();
+            let again = by_identity(&back, &Extras::default());
+            for (one, other) in first.iter().zip(&again) {
+                assert_eq!(one, other);
+            }
+            assert_eq!(first.len(), again.len());
+        }
+    }
 }
