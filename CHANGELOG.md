@@ -10,6 +10,17 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A named `if` is the branch it declares
+
+`sysmlv2-model`
+
+`action q if n > 1 { ... } else { ... }` was read as a plain action:
+what it asks was kept nowhere, and the steps of both branches were
+members of the one action. It is an `IfActionUsage` handed its
+condition and its branches, as the same `if` without a name is
+(SysML 8.2.2.17.7, `IfNode : IfActionUsage = ActionNodePrefix 'if'
+...`).
+
 ### Reading and checking a model does less work for the same answers
 
 `sysmlv2-model`, `sysmlv2-semantics`

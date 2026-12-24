@@ -2603,6 +2603,19 @@ fn usage_kind(
     }) {
         return loops;
     }
+    // `action q if c { ... }` names the branch it declares the same way:
+    // `IfNode : IfActionUsage = ActionNodePrefix 'if' ...`. The parser
+    // keeps the `if c` of a declaration in one node, as it does after a
+    // leading keyword, and the braces beside it are what is handed to the
+    // branch. Read as a plain action, what it asks is in the model nowhere.
+    if kws.first() == Some(&ACTION_KW)
+        && node.children().any(|it| it.kind() == COND_EXPR)
+        && node
+            .children()
+            .any(|it| it.kind() == BODY && has_token(&it, L_BRACE))
+    {
+        return ElementKind::IfActionUsage;
+    }
     let name = match kws.first() {
         Some(PART_KW) => "PartUsage",
         Some(ATTRIBUTE_KW) => "AttributeUsage",
@@ -4648,6 +4661,72 @@ mod tests {
             ]
         );
         assert_eq!(asks(otherwise).as_deref(), Some("q"));
+    }
+
+    /// `action q if n > 1 { ... }` names the branch it declares: `IfNode :
+    /// IfActionUsage = ActionNodePrefix 'if' ...`, and the prefix may carry
+    /// a declaration (`ActionNodeUsageDeclaration`). Read as a plain action
+    /// the condition was in the model nowhere, and what each branch does was
+    /// a member of that one action, done whatever the condition says.
+    #[test]
+    fn a_named_if_asks_what_an_unnamed_one_asks() {
+        let read = |text: &str| {
+            let (model, roots) = build_model(&sysml_syntax::parse(text));
+            let branch = model.owned(roots[0])[0];
+            let kinds: Vec<ElementKind> = model
+                .owned(branch)
+                .iter()
+                .map(|&it| model.kind(it))
+                .collect();
+            let asked = model
+                .owned(branch)
+                .iter()
+                .copied()
+                .find(|&it| model.kind(it) == ElementKind::Expression)
+                .map(|it| model.owned(it)[0])
+                .and_then(|it| model.maybe(it, "body"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            (
+                model.kind(branch),
+                model.name(branch).map(str::to_owned),
+                kinds,
+                asked,
+            )
+        };
+        for written in [
+            "if n > 1 { action x; } else { action y; }",
+            "if n > 1 { action x; } else if n > 2 { action y; }",
+            "if n > 1 { action x; }",
+        ] {
+            let (kind, name, handed, asked) = read(&format!("action def A {{ {written} }}\n"));
+            assert_eq!((kind, name), (ElementKind::IfActionUsage, None));
+            assert_eq!(asked.as_deref(), Some("n > 1"));
+            for named in ["action q", "then action q"] {
+                let with_a_name = format!("action def A {{ {named} {written} }}\n");
+                let (model, roots) = build_model(&sysml_syntax::parse(&with_a_name));
+                let at = model
+                    .owned(roots[0])
+                    .iter()
+                    .position(|&it| model.name(it) == Some("q"))
+                    .expect("the branch is a member under its name");
+                let branch = model.owned(roots[0])[at];
+                assert_eq!(model.kind(branch), kind, "{with_a_name}");
+                let kinds: Vec<ElementKind> = model
+                    .owned(branch)
+                    .iter()
+                    .map(|&it| model.kind(it))
+                    .collect();
+                assert_eq!(kinds, handed, "{with_a_name}");
+            }
+            assert_eq!(
+                read(&format!("action def A {{ action q {written} }}\n")),
+                (kind, Some("q".to_string()), handed, asked)
+            );
+        }
+        // a body with no condition stays the plain action it is
+        let (kind, ..) = read("action def A { action q { action x; } }\n");
+        assert_eq!(kind, ElementKind::ActionUsage);
     }
 
     /// `InterfaceUsageDeclaration = UsageDeclaration ValuePart? ( 'connect'
