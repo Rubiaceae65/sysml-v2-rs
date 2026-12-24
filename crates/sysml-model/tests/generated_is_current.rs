@@ -88,13 +88,13 @@ fn generates_a_minimal_metamodel() {
     assert!(code.contains("ElementKind::Sub => &[ElementKind::Thing]"));
     assert!(code.contains("FeatureType::Enumeration(EnumType::Color)"));
     assert!(code.contains(
-        r#"FeatureMeta { name: "items", ty: FeatureType::Class(ElementKind::Thing), many: true, derived: true, default: None, redefines: None }"#
+        r#"FeatureMeta { name: "items", ty: FeatureType::Class(ElementKind::Thing), many: true, derived: true, default: None, redefines: None, lower: 1, upper: None, ordered: false, unique: true, union: false, initial: None, redefined: &[], subsets: &[], opposite: None }"#
     ));
     // `<redefinedProperty xmi:idref="Thing-flag"/>` -- a model holds the
     // redefining name, so what it redefines is carried alongside for a
     // reader asking under the older one
     assert!(code.contains(
-        r#"FeatureMeta { name: "kind", ty: FeatureType::Enumeration(EnumType::Color), many: false, derived: false, default: None, redefines: Some("flag") }"#
+        r#"FeatureMeta { name: "kind", ty: FeatureType::Enumeration(EnumType::Color), many: false, derived: false, default: None, redefines: Some("flag"), lower: 1, upper: Some(1), ordered: false, unique: true, union: false, initial: None, redefined: &[PropertyRef { metaclass: ElementKind::Thing, name: "flag" }], subsets: &[], opposite: None }"#
     ));
     assert!(code.contains(r#"Color::Red => "red""#));
     // the metamodel's features as typed accessors, one per shape
@@ -107,6 +107,46 @@ fn generates_a_minimal_metamodel() {
     assert!(code.contains("pub fn r#type(&self, id: ElementId) -> Option<ElementId> {"));
     // and one that would shadow a hand-written method is left alone
     assert!(code.contains("// `kind` is left to `Model::kind`"));
+}
+
+/// A metaclass a later metamodel adds needs no line of the generator: it
+/// is written into the files, with a property that says all a property
+/// can, and the table has it.
+#[test]
+fn a_metaclass_added_to_the_metamodel_is_in_the_table() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let kerml = std::fs::read_to_string(root.join("vendor/metamodel/KerML.xmi")).unwrap();
+    let sysml = wrap(
+        r#"<packagedElement xmi:id="New" xmi:type="uml:Class" name="Newcomer">
+             <generalization xmi:id="New-gen" xmi:type="uml:Generalization">
+               <general href="https://www.omg.org/spec/KerML/20250201/KerML.xmi#Core-Features-Subsetting"/>
+             </generalization>
+             <ownedAttribute xmi:id="New-pair" xmi:type="uml:Property" isOrdered="true" isUnique="false" name="pair">
+               <association xmi:idref="New-A"/>
+               <lowerValue xmi:id="New-pair-l" xmi:type="uml:LiteralInteger"/>
+               <redefinedProperty href="https://www.omg.org/spec/KerML/20250201/KerML.xmi#Core-Features-Subsetting-subsettedFeature"/>
+               <subsettedProperty href="https://www.omg.org/spec/KerML/20250201/KerML.xmi#Root-Elements-Relationship-target"/>
+               <type href="https://www.omg.org/spec/KerML/20250201/KerML.xmi#Core-Features-Feature"/>
+               <upperValue xmi:id="New-pair-u" xmi:type="uml:LiteralUnlimitedNatural" value="7"/>
+             </ownedAttribute>
+           </packagedElement>
+           <packagedElement xmi:id="New-A" xmi:type="uml:Association" name="New-A">
+             <memberEnd xmi:idref="New-pair"/>
+             <memberEnd xmi:idref="New-back"/>
+             <ownedEnd xmi:id="New-back" xmi:type="uml:Property" name="pairedBy">
+               <type xmi:idref="New"/>
+             </ownedEnd>
+           </packagedElement>"#,
+    );
+    let code = sysml_model::codegen::generate_source(&kerml, &sysml);
+    assert!(code.contains("ElementKind::Newcomer => &[ElementKind::Subsetting]"));
+    assert!(code.contains(
+        r#"FeatureMeta { name: "pair", ty: FeatureType::Class(ElementKind::Feature), many: true, derived: false, default: None, redefines: Some("subsettedFeature"), lower: 0, upper: Some(7), ordered: true, unique: false, union: false, initial: None, redefined: &[PropertyRef { metaclass: ElementKind::Subsetting, name: "subsettedFeature" }], subsets: &[PropertyRef { metaclass: ElementKind::Relationship, name: "target" }], opposite: Some(PropertyRef { metaclass: ElementKind::Feature, name: "pairedBy" }) }"#
+    ));
+    // the end the association owns is of the class at the other end
+    assert!(code.contains(
+        r#"opposite: Some(PropertyRef { metaclass: ElementKind::Newcomer, name: "pair" })"#
+    ));
 }
 
 #[test]

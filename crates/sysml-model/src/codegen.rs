@@ -17,6 +17,9 @@ struct Class {
     is_abstract: bool,
     supers: Vec<String>,
     features: Vec<Feature>,
+    /// The ends associations own that are of this metaclass: how it is
+    /// reached from the class at the other end.
+    ends: Vec<Feature>,
     /// What the specification says the metaclass is, in prose.
     ///
     /// The metamodel writes one for every one of them, in the same
@@ -43,6 +46,57 @@ struct Feature {
     /// xmi:type="uml:LiteralBoolean"/>` with no value is `false`, which
     /// is how the metamodel writes most of them.
     default: Option<bool>,
+    /// The bounds of its multiplicity; no upper bound is `*`.
+    lower: u32,
+    upper: Option<u32>,
+    ordered: bool,
+    unique: bool,
+    /// Whether it is the union of the properties that subset it.
+    union: bool,
+    /// The default the metamodel writes, whatever its type, and nothing
+    /// where it writes none.
+    initial: Option<Initial>,
+    /// Every property it redefines, those of its own name among them.
+    redefined: Vec<Property>,
+    /// Every property it subsets.
+    subsets: Vec<Property>,
+    /// The other end of the association it is an end of.
+    opposite: Option<Property>,
+}
+
+/// A property by the metaclass it is of and its name.
+type Property = (String, String);
+
+/// A default the metamodel writes for a property.
+#[derive(Debug)]
+enum Initial {
+    Boolean(bool),
+    String(String),
+    /// A literal of an enumeration, by its name.
+    Literal(String),
+}
+
+/// What an id of the metamodel's files stands for, over both of them.
+#[derive(Debug, Default)]
+struct Ids {
+    /// Each class and enumeration, by name.
+    classifiers: BTreeMap<String, String>,
+    /// Each property: an attribute is of the class it is written in, and
+    /// an end an association owns is of the class at its other end.
+    properties: BTreeMap<String, Property>,
+    /// The other end of the association a property is an end of.
+    opposites: BTreeMap<String, String>,
+    /// Each literal of an enumeration, by its own name.
+    literals: BTreeMap<String, String>,
+}
+
+impl Ids {
+    fn property(&self, id: &str) -> Property {
+        self.properties
+            .get(id)
+            .unwrap_or_else(|| panic!("unresolved property {id}"))
+            .clone()
+    }
 }
 
 #[derive(Debug)]
@@ -91,15 +145,35 @@ pub fn generate_source(kerml_xmi: &str, sysml_xmi: &str) -> String {
     let mut enums: BTreeMap<String, Enum> = BTreeMap::new();
     // xmi:id -> classifier name, shared across both documents so that
     // `href="...KerML.xmi#<id>"` references resolve
-    let mut ids: BTreeMap<String, String> = BTreeMap::new();
+    let mut ids = Ids::default();
 
     for xml in [kerml_xmi, sysml_xmi] {
         let doc = roxmltree::Document::parse(xml).expect("invalid XMI");
         collect_ids(&doc, &mut ids);
     }
+    // an association of the one document may have an end in the other
+    let mut types = BTreeMap::new();
+    for xml in [kerml_xmi, sysml_xmi] {
+        let doc = roxmltree::Document::parse(xml).expect("invalid XMI");
+        collect_attributes(&doc, &mut ids, &mut types);
+    }
+    for xml in [kerml_xmi, sysml_xmi] {
+        let doc = roxmltree::Document::parse(xml).expect("invalid XMI");
+        collect_ends(&doc, &mut ids, &types);
+    }
     for xml in [kerml_xmi, sysml_xmi] {
         let doc = roxmltree::Document::parse(xml).expect("invalid XMI");
         collect_classifiers(&doc, &ids, &mut classes, &mut enums);
+    }
+    for xml in [kerml_xmi, sysml_xmi] {
+        let doc = roxmltree::Document::parse(xml).expect("invalid XMI");
+        for end in doc.descendants().filter(|it| it.has_tag_name("ownedEnd")) {
+            let (of, _) = ids.property(id_of(&end));
+            let class = classes
+                .get_mut(&of)
+                .unwrap_or_else(|| panic!("an end of {of}, which is no metaclass"));
+            class.ends.push(parse_feature(&end, &ids));
+        }
     }
     let (mut rules, mut derivations) = (Vec::new(), Vec::new());
     let mut checks = Vec::new();
@@ -309,20 +383,105 @@ fn xmi_type<'a>(node: &roxmltree::Node<'a, '_>) -> Option<&'a str> {
         .or_else(|| node.attribute((XSI, "type")))
 }
 
-fn collect_ids(doc: &roxmltree::Document, ids: &mut BTreeMap<String, String>) {
+fn collect_ids(doc: &roxmltree::Document, ids: &mut Ids) {
     for node in doc.descendants() {
+        let Some(id) = node.attribute((XMI, "id")) else {
+            continue;
+        };
         if matches!(xmi_type(&node), Some("uml:Class") | Some("uml:Enumeration")) {
             let name = node.attribute("name").expect("classifier without name");
-            if let Some(id) = node.attribute((XMI, "id")) {
-                ids.insert(id.to_string(), name.to_string());
-            }
+            ids.classifiers.insert(id.to_string(), name.to_string());
+        }
+        if node.has_tag_name("ownedLiteral") {
+            let name = node.attribute("name").expect("literal without name");
+            ids.literals.insert(id.to_string(), name.to_string());
+        }
+    }
+}
+
+/// The `xmi:id` of a node that carries one.
+fn id_of<'a>(node: &roxmltree::Node<'a, '_>) -> &'a str {
+    node.attribute((XMI, "id")).expect("property without id")
+}
+
+/// The id a reference leads to: `xmi:idref="id"`, or `href="...#id"`
+/// into the other document.
+fn refers_to<'a>(node: &roxmltree::Node<'a, '_>) -> &'a str {
+    node.attribute((XMI, "idref"))
+        .or_else(|| node.attribute("href").and_then(|h| h.rsplit('#').next()))
+        .expect("reference without idref or href")
+}
+
+/// The one child of that tag, where there is one.
+fn child<'a, 'i>(node: &roxmltree::Node<'a, 'i>, tag: &str) -> Option<roxmltree::Node<'a, 'i>> {
+    node.children().find(|it| it.has_tag_name(tag))
+}
+
+/// Every attribute of every class, and the class each property leads to:
+/// what an end of an association is of is the class at its other end.
+fn collect_attributes(
+    doc: &roxmltree::Document,
+    ids: &mut Ids,
+    types: &mut BTreeMap<String, String>,
+) {
+    for node in doc.descendants() {
+        if !node.has_tag_name("ownedAttribute") && !node.has_tag_name("ownedEnd") {
+            continue;
+        }
+        let id = id_of(&node).to_string();
+        if let Some(class) = child(&node, "type")
+            .filter(|it| {
+                !it.attribute("href")
+                    .is_some_and(|h| h.starts_with(PRIMITIVE_TYPES_URI))
+            })
+            .and_then(|it| ids.classifiers.get(refers_to(&it)))
+        {
+            types.insert(id.clone(), class.clone());
+        }
+        let of = node
+            .parent()
+            .filter(|_| node.has_tag_name("ownedAttribute"));
+        if let Some(class) = of.and_then(|it| it.attribute("name")) {
+            let name = node.attribute("name").expect("property without name");
+            ids.properties
+                .insert(id, (class.to_string(), name.to_string()));
+        }
+    }
+}
+
+/// The ends of every association: which is opposite which, and what each
+/// end the association itself owns is of.
+fn collect_ends(doc: &roxmltree::Document, ids: &mut Ids, types: &BTreeMap<String, String>) {
+    for node in doc.descendants() {
+        if xmi_type(&node) != Some("uml:Association") {
+            continue;
+        }
+        let ends: Vec<String> = node
+            .children()
+            .filter(|it| it.has_tag_name("memberEnd"))
+            .map(|it| refers_to(&it).to_string())
+            .collect();
+        let [one, other] = ends.as_slice() else {
+            panic!("an association with {} ends", ends.len());
+        };
+        ids.opposites.insert(one.clone(), other.clone());
+        ids.opposites.insert(other.clone(), one.clone());
+        for end in node.children().filter(|it| it.has_tag_name("ownedEnd")) {
+            let id = id_of(&end);
+            let across = &ids.opposites[id];
+            let of = types
+                .get(across)
+                .unwrap_or_else(|| panic!("{across} leads to no class"));
+            let name = end.attribute("name").unwrap_or_default();
+            ids.properties
+                .insert(id.to_string(), (of.clone(), name.to_string()));
         }
     }
 }
 
 fn collect_classifiers(
     doc: &roxmltree::Document,
-    ids: &BTreeMap<String, String>,
+    ids: &Ids,
     classes: &mut BTreeMap<String, Class>,
     enums: &mut BTreeMap<String, Enum>,
 ) {
@@ -352,6 +511,7 @@ fn collect_classifiers(
                         is_abstract: node.attribute("isAbstract") == Some("true"),
                         supers,
                         features,
+                        ends: Vec::new(),
                         says: documentation(&node),
                     },
                 );
@@ -384,8 +544,9 @@ fn collect_classifiers(
     }
 }
 
-fn parse_feature(attr: &roxmltree::Node, ids: &BTreeMap<String, String>) -> Feature {
-    let name = attr.attribute("name").expect("property without name");
+fn parse_feature(attr: &roxmltree::Node, ids: &Ids) -> Feature {
+    // three associations own an end they give no name
+    let name = attr.attribute("name").unwrap_or_default();
     let type_node = attr
         .children()
         .find(|c| c.has_tag_name("type"))
@@ -427,17 +588,52 @@ fn parse_feature(attr: &roxmltree::Node, ids: &BTreeMap<String, String>) -> Feat
             .and_then(|d| d.attribute("value"))
             == Some("true")
     });
-    // `<redefinedProperty xmi:idref="Core-Types-Type-directedFeature"/>`
-    // -- the property is named by the last segment of the id it points
-    // at, which is the one spelling of it that does not need every class
-    // read first.
-    let redefines = attr
-        .children()
-        .find(|c| c.has_tag_name("redefinedProperty"))
-        .and_then(|c| c.attribute((XMI, "idref")))
-        .and_then(|id| id.rsplit('-').next())
-        .map(str::to_string)
-        .filter(|redefined| redefined != name);
+    let properties = |tag: &str| -> Vec<Property> {
+        attr.children()
+            .filter(|c| c.has_tag_name(tag))
+            .map(|c| ids.property(refers_to(&c)))
+            .collect()
+    };
+    let redefined = properties("redefinedProperty");
+    let redefines = redefined
+        .iter()
+        .map(|(_, redefined)| redefined)
+        .find(|redefined| *redefined != name)
+        .cloned();
+    // A bound is a literal whose value is left out where it is zero, and
+    // the literal itself is left out where the bound is one: `isAbstract :
+    // Boolean` has neither and is `[1]`.
+    let bound =
+        |tag: &str| child(attr, tag).map_or("1", |bound| bound.attribute("value").unwrap_or("0"));
+    let number = |bound: &str| -> u32 {
+        bound
+            .parse()
+            .unwrap_or_else(|_| panic!("{name} has the bound {bound}"))
+    };
+    let upper = bound("upperValue");
+    let initial = child(attr, "defaultValue").map(|written| {
+        let value = written.attribute("value");
+        match xmi_type(&written) {
+            Some("uml:LiteralBoolean") => Initial::Boolean(value == Some("true")),
+            // `ReferenceUsage::isReference : Boolean` writes its `true`
+            // as a string
+            Some("uml:LiteralString") if matches!(ty, FeatureTy::Data("Boolean")) => {
+                Initial::Boolean(value == Some("true"))
+            }
+            Some("uml:LiteralString") => Initial::String(value.unwrap_or_default().to_string()),
+            Some("uml:InstanceValue") => {
+                let literal = child(&written, "instance").expect("a default without an instance");
+                let id = refers_to(&literal);
+                Initial::Literal(
+                    ids.literals
+                        .get(id)
+                        .unwrap_or_else(|| panic!("unresolved literal {id}"))
+                        .clone(),
+                )
+            }
+            other => panic!("{name} has a default of the kind {other:?}"),
+        }
+    });
     Feature {
         default,
         name: name.to_string(),
@@ -445,16 +641,23 @@ fn parse_feature(attr: &roxmltree::Node, ids: &BTreeMap<String, String>) -> Feat
         many,
         derived: attr.attribute("isDerived") == Some("true"),
         redefines,
+        lower: number(bound("lowerValue")),
+        upper: (upper != "-1").then(|| number(upper)),
+        ordered: attr.attribute("isOrdered") == Some("true"),
+        unique: attr.attribute("isUnique") != Some("false"),
+        union: attr.attribute("isDerivedUnion") == Some("true"),
+        initial,
+        redefined,
+        subsets: properties("subsettedProperty"),
+        opposite: ids.opposites.get(id_of(attr)).map(|it| ids.property(it)),
     }
 }
 
 /// Resolve an element reference: `xmi:idref="id"` or `href="...#id"`.
-fn resolve_ref(node: &roxmltree::Node, ids: &BTreeMap<String, String>) -> String {
-    let id = node
-        .attribute((XMI, "idref"))
-        .or_else(|| node.attribute("href").and_then(|h| h.rsplit('#').next()))
-        .expect("reference without idref or href");
-    ids.get(id)
+fn resolve_ref(node: &roxmltree::Node, ids: &Ids) -> String {
+    let id = refers_to(node);
+    ids.classifiers
+        .get(id)
         .unwrap_or_else(|| panic!("unresolved reference {id}"))
         .clone()
 }
@@ -516,6 +719,51 @@ fn doc(w: &mut String, indent: usize, says: &str) {
     if !line.is_empty() {
         writeln!(w, "{pad}/// {line}").unwrap();
     }
+}
+
+/// One row of the table of features, as the Rust that stands for it.
+fn feature_meta(f: &Feature, enums: &BTreeMap<String, Enum>) -> String {
+    let ty = match &f.ty {
+        FeatureTy::Data(d) => format!("FeatureType::Data(PrimitiveType::{d})"),
+        FeatureTy::Named(n) if enums.contains_key(n) => {
+            format!("FeatureType::Enumeration(EnumType::{n})")
+        }
+        FeatureTy::Named(n) => format!("FeatureType::Class(ElementKind::{n})"),
+    };
+    let property = |(of, name): &Property| {
+        format!("PropertyRef {{ metaclass: ElementKind::{of}, name: {name:?} }}")
+    };
+    let properties = |all: &[Property]| {
+        let all: Vec<String> = all.iter().map(property).collect();
+        format!("&[{}]", all.join(", "))
+    };
+    let initial = match &f.initial {
+        None => "None".to_string(),
+        Some(Initial::Boolean(it)) => format!("Some(Initial::Boolean({it}))"),
+        Some(Initial::String(it)) => format!("Some(Initial::String({it:?}))"),
+        Some(Initial::Literal(it)) => format!("Some(Initial::Literal({it:?}))"),
+    };
+    let opposite = f
+        .opposite
+        .as_ref()
+        .map_or("None".to_string(), |it| format!("Some({})", property(it)));
+    format!(
+        "FeatureMeta {{ name: {:?}, ty: {ty}, many: {}, derived: {}, default: {:?}, \
+         redefines: {:?}, lower: {}, upper: {:?}, ordered: {}, unique: {}, union: {}, \
+         initial: {initial}, redefined: {}, subsets: {}, opposite: {opposite} }}",
+        f.name,
+        f.many,
+        f.derived,
+        f.default,
+        f.redefines,
+        f.lower,
+        f.upper,
+        f.ordered,
+        f.unique,
+        f.union,
+        properties(&f.redefined),
+        properties(&f.subsets),
+    )
 }
 
 fn generate(
@@ -721,40 +969,36 @@ fn generate(
     writeln!(w, "    }}").unwrap();
     writeln!(w).unwrap();
 
-    writeln!(
-        w,
-        "    /// Structural features declared directly on this metaclass."
-    )
-    .unwrap();
-    writeln!(
-        w,
-        "    pub fn own_features(self) -> &'static [FeatureMeta] {{"
-    )
-    .unwrap();
-    writeln!(w, "        match self {{").unwrap();
-    for (name, class) in classes {
-        writeln!(w, "            ElementKind::{name} => &[").unwrap();
-        for f in &class.features {
-            let ty = match &f.ty {
-                FeatureTy::Data(d) => format!("FeatureType::Data(PrimitiveType::{d})"),
-                FeatureTy::Named(n) if enums.contains_key(n) => {
-                    format!("FeatureType::Enumeration(EnumType::{n})")
-                }
-                FeatureTy::Named(n) => format!("FeatureType::Class(ElementKind::{n})"),
-            };
-            writeln!(
-                w,
-                "                FeatureMeta {{ name: \"{}\", ty: {ty}, many: {}, \
-                 derived: {}, default: {:?}, redefines: {:?} }},",
-                f.name, f.many, f.derived, f.default, f.redefines
-            )
-            .unwrap();
+    type Of = fn(&Class) -> &[Feature];
+    let tables: [(&str, &str, Of); 2] = [
+        (
+            "    /// Structural features declared directly on this metaclass.",
+            "own_features",
+            |class| &class.features,
+        ),
+        (
+            "    /// The ends associations own that lead from this metaclass: the\n\
+             \x20   /// way back along a property of another metaclass, which is its\n\
+             \x20   /// `opposite`. No model holds one. Three have no name.",
+            "own_ends",
+            |class| &class.ends,
+        ),
+    ];
+    for (says, method, of) in tables {
+        writeln!(w, "{says}").unwrap();
+        writeln!(w, "    pub fn {method}(self) -> &'static [FeatureMeta] {{").unwrap();
+        writeln!(w, "        match self {{").unwrap();
+        for (name, class) in classes {
+            writeln!(w, "            ElementKind::{name} => &[").unwrap();
+            for f in of(class) {
+                writeln!(w, "                {},", feature_meta(f, enums)).unwrap();
+            }
+            writeln!(w, "            ],").unwrap();
         }
-        writeln!(w, "            ],").unwrap();
+        writeln!(w, "        }}").unwrap();
+        writeln!(w, "    }}").unwrap();
+        writeln!(w).unwrap();
     }
-    writeln!(w, "        }}").unwrap();
-    writeln!(w, "    }}").unwrap();
-    writeln!(w).unwrap();
 
     writeln!(
         w,
@@ -859,7 +1103,56 @@ fn generate(
          \x20   pub redefines: Option<&'static str>,"
     )
     .unwrap();
+    writeln!(
+        w,
+        "    /// The fewest values it holds.\n\
+         \x20   pub lower: u32,\n\
+         \x20   /// The most values it holds, and nothing where there is no most.\n\
+         \x20   pub upper: Option<u32>,\n\
+         \x20   /// Whether the order of its values says something.\n\
+         \x20   pub ordered: bool,\n\
+         \x20   /// Whether it holds no value twice.\n\
+         \x20   pub unique: bool,\n\
+         \x20   /// Whether it is the union of the properties that subset it.\n\
+         \x20   pub union: bool,\n\
+         \x20   /// The default the metamodel writes, of whatever type, and nothing\n\
+         \x20   /// where it writes none: `default` is `false` there.\n\
+         \x20   pub initial: Option<Initial>,\n\
+         \x20   /// Every property it redefines, those of its own name among them.\n\
+         \x20   pub redefined: &'static [PropertyRef],\n\
+         \x20   /// Every property it subsets.\n\
+         \x20   pub subsets: &'static [PropertyRef],\n\
+         \x20   /// The way back: the other end of its association. A property\n\
+         \x20   /// that holds data or a literal has none.\n\
+         \x20   pub opposite: Option<PropertyRef>,"
+    )
+    .unwrap();
     writeln!(w, "}}").unwrap();
+    writeln!(w).unwrap();
+    writeln!(
+        w,
+        "/// A property by the metaclass that declares it: one of its\n\
+         /// `own_features`, or of its `own_ends`.\n\
+         #[derive(Clone, Copy, Debug, PartialEq, Eq)]\n\
+         pub struct PropertyRef {{\n\
+         \x20   /// The metaclass that declares it.\n\
+         \x20   pub metaclass: ElementKind,\n\
+         \x20   /// Its name; three ends have none.\n\
+         \x20   pub name: &'static str,\n\
+         }}\n\
+         \n\
+         /// A default the metamodel writes for a property.\n\
+         #[derive(Clone, Copy, Debug, PartialEq, Eq)]\n\
+         pub enum Initial {{\n\
+         \x20   /// Of a `Boolean`.\n\
+         \x20   Boolean(bool),\n\
+         \x20   /// Of a `String`.\n\
+         \x20   String(&'static str),\n\
+         \x20   /// A literal of the enumeration the property is of, by name.\n\
+         \x20   Literal(&'static str),\n\
+         }}"
+    )
+    .unwrap();
     writeln!(w).unwrap();
     writeln!(w, "/// What one property of a metaclass holds.").unwrap();
     writeln!(w, "#[derive(Clone, Copy, Debug, PartialEq, Eq)]").unwrap();

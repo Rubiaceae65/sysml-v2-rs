@@ -10,6 +10,22 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### The table of features holds everything the metamodel says of one
+
+`sysmlv2-model`
+
+`FeatureMeta` gains the bounds of a property (`lower`, `upper`), whether
+it is `ordered`, `unique` and a derived `union`, the default the
+metamodel writes whatever its type (`initial`), every property it
+redefines and subsets, by the metaclass that declares it, and the
+`opposite` end of its association. `ElementKind::own_ends` lists the
+ends the associations own. A test reads the two files again and holds
+each word they write of a property to the table.
+
+Twenty-nine redefinitions of SysML name a property of KerML by `href`,
+which was not read: `redefines` was `None` for each, as for
+`ConnectionUsage::connectionDefinition`.
+
 ### The body of a named `if` may carry a declaration
 
 `sysmlv2-syntax`, `sysmlv2-model`
