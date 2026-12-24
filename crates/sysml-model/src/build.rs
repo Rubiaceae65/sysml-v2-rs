@@ -1639,6 +1639,7 @@ fn literal_value(written: &SyntaxNode) -> Option<(ElementKind, Value)> {
 fn represent_textually(model: &mut Model, element: ElementId, text: &str) {
     let written = model.create(ElementKind::TextualRepresentation);
     model.add_owned(element, written);
+    model.set_kept_text(written);
     model.set(written, "language", Value::String("sysml".to_string()));
     model.set(written, "body", Value::String(text.to_string()));
     model.set(written, "representedElement", Value::Ref(element));

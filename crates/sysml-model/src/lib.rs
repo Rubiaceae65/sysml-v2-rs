@@ -750,6 +750,9 @@ struct MemberSide {
     /// `OwningMembership` although its owner is a type. See
     /// [`Model::set_owning_member`].
     owning: bool,
+    /// Whether the element is a text kept of another one, which nobody
+    /// wrote as an element. See [`Model::set_kept_text`].
+    kept_text: bool,
 }
 
 /// Arena holding every element of one model.
@@ -827,6 +830,21 @@ impl Model {
     /// See [`Model::set_owning_member`].
     pub fn owning_member(&self, id: ElementId) -> bool {
         self.elements[id.index()].membership.owning
+    }
+
+    /// Record that `id` is the text its owner was written as, kept for who
+    /// shows it.
+    ///
+    /// It is a `TextualRepresentation` like one a `rep` declares, and no
+    /// element of the model: the notation of an expression says the
+    /// expression and nothing beside it.
+    pub fn set_kept_text(&mut self, id: ElementId) {
+        self.elements[id.index()].membership.kept_text = true;
+    }
+
+    /// Whether `id` is such a text. See [`Model::set_kept_text`].
+    pub fn is_kept_text(&self, id: ElementId) -> bool {
+        self.elements[id.index()].membership.kept_text
     }
 
     /// Whether it holds none.

@@ -68,6 +68,10 @@ pub fn place(model: &Model, subject: Subject) -> Option<Place> {
     }
     let among = |list: Vec<Subject>, owned| {
         list.iter()
+            .filter(|it| {
+                let (Subject::Element(id) | Subject::MembershipOf(id)) = **it;
+                !model.is_kept_text(id)
+            })
             .position(|it| *it == subject)
             .map(|position| Place {
                 owner: Subject::Element(owner),
@@ -117,7 +121,9 @@ pub struct StatedElement {
 /// arena order, then the memberships.
 ///
 /// A feature that is not here has the metamodel's default, or no value
-/// where the metamodel gives none.
+/// where the metamodel gives none. The text an expression was written as,
+/// which the model keeps of it, is no element and not here
+/// ([`Model::is_kept_text`]).
 pub fn stated(model: &Model, extras: &Extras) -> Vec<StatedElement> {
     let mut writing = writing(model, extras);
     for (kind, features) in &mut writing.features {
@@ -130,8 +136,21 @@ pub fn stated(model: &Model, extras: &Extras) -> Vec<StatedElement> {
     for (&id, uuid) in &writing.bridge_uuids {
         subjects.insert(uuid.to_string(), Subject::MembershipOf(id));
     }
+    let is_kept = |it: &Subject| {
+        let (Subject::Element(id) | Subject::MembershipOf(id)) = *it;
+        model.is_kept_text(id)
+    };
     let written = writing.elements().chain(writing.bridges());
-    written.map(|object| element(&object, &subjects)).collect()
+    let all = written.map(|object| element(&object, &subjects));
+    all.filter(|one| !is_kept(&one.subject))
+        .map(|mut one| {
+            for (_, values) in &mut one.features {
+                values.retain(|value| !matches!(value, Stated::Element(it) if is_kept(it)));
+            }
+            one.features.retain(|(_, values)| !values.is_empty());
+            one
+        })
+        .collect()
 }
 
 fn metas(kind: ElementKind) -> impl Iterator<Item = (PropertyRef, &'static FeatureMeta)> {
@@ -228,13 +247,26 @@ mod tests {
         );
         let json = crate::to_json(&model);
         let all = stated(&model, &extras);
-        assert_eq!(all.len(), json.as_array().unwrap().len());
+        // the JSON has the texts kept of the expressions, each with the
+        // membership that owns it
+        let texts: Vec<ElementId> = model.ids().filter(|&it| model.is_kept_text(it)).collect();
+        assert!(!texts.is_empty());
+        let mut kept: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let writing = writing(&model, &extras);
+        for id in &texts {
+            kept.insert(writing.uuids[id].to_string());
+            kept.insert(writing.bridge_uuids[id].to_string());
+        }
+        let is_kept = |it: &Json| kept.contains(it["@id"].as_str().unwrap_or_default());
+        let json = json.as_array().unwrap().iter().filter(|it| !is_kept(it));
+        let json: Vec<&Json> = json.collect();
+        assert_eq!(all.len(), json.len());
         assert!(all.len() > model.len(), "the memberships are elements");
-        for (one, object) in all.iter().zip(json.as_array().unwrap()) {
+        for (one, object) in all.iter().zip(json) {
             for (property, meta) in metas(one.kind) {
                 let written = match &object[meta.name] {
                     Json::Null => 0,
-                    Json::Array(values) => values.len(),
+                    Json::Array(values) => values.iter().filter(|it| !is_kept(it)).count(),
                     _ => 1,
                 };
                 let here = one.features.iter().find(|(it, _)| *it == property);

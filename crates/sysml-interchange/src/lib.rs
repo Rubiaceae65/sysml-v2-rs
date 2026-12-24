@@ -2532,6 +2532,11 @@ fn read_elements(array: &[Element<'_>]) -> Result<(Model, Vec<ElementId>), Impor
     for (owner, child) in edges {
         model.add_owned(owner, child);
     }
+    for &id in &ids {
+        if is_a_kept_text(&model, id) {
+            model.set_kept_text(id);
+        }
+    }
 
     let roots = ids
         .iter()
@@ -2539,6 +2544,29 @@ fn read_elements(array: &[Element<'_>]) -> Result<(Model, Vec<ElementId>), Impor
         .filter(|id| model.owner(*id).is_none())
         .collect();
     Ok((model, roots))
+}
+
+/// Whether a representation read from a document is the text its owner was
+/// written as, which the writer gives an expression and an `expose`: one
+/// of no name in `sysml`, of what owns it. The notation has no `rep` in an
+/// expression but in the braces of a body, and a body is an `Expression`
+/// that a reference refers to, whose own text the reference has.
+fn is_a_kept_text(model: &Model, id: ElementId) -> bool {
+    let Some(owner) = model.owner(id) else {
+        return false;
+    };
+    let of = model.kind(owner);
+    let written = of.is_a(ElementKind::Expose)
+        || of.is_a(ElementKind::Expression) && !of.is_a(ElementKind::Usage);
+    let of_a_body = model
+        .owner(owner)
+        .is_some_and(|it| model.kind(it) == ElementKind::FeatureReferenceExpression);
+    model.kind(id) == ElementKind::TextualRepresentation
+        && written
+        && !of_a_body
+        && model.name(id).is_none()
+        && model.maybe(id, "language").and_then(Value::as_str) == Some("sysml")
+        && model.maybe(id, "representedElement") == Some(&Value::Ref(owner))
 }
 
 /// The ownership a document states, with what only `ownedElement` said
