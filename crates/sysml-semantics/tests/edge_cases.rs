@@ -4633,6 +4633,71 @@ fn a_featuring_without_a_name_says_which_feature_it_is_of() {
     assert_eq!(missing, ["nope"]);
 }
 
+/// `feature h inverse of f.g;` -- `OwnedFeatureInverting = invertingFeature =
+/// [QualifiedName] | invertingFeature = OwnedFeatureChain {
+/// ownedRelatedElement += invertingFeature }` (KerML 8.2.4.3.6), and either
+/// end of the statement may be a chain too. What inverts is the feature the
+/// path reaches, not the last step of it.
+#[test]
+fn what_inverts_a_feature_may_be_a_chain() {
+    let steps = |written: &str, end: &str| -> Vec<Vec<String>> {
+        let ws = ws(&[(
+            "k.kerml",
+            &format!(
+                "package P {{ classifier A {{ feature g; }} feature f : A; feature k; {written} }}"
+            ),
+        )]);
+        assert!(
+            ws.unresolved().is_empty(),
+            "{written}: {:?}",
+            ws.unresolved()
+        );
+        let model = ws.model();
+        model
+            .ids()
+            .filter(|&id| model.kind(id) == ElementKind::FeatureInverting)
+            .map(|id| {
+                let at = model
+                    .get(id, end)
+                    .and_then(sysml_model::Value::as_id)
+                    .unwrap_or_else(|| panic!("{written}: `{end}` is unset"));
+                match model.chaining_feature(at) {
+                    [] => vec![model.name(at).unwrap_or_default().to_string()],
+                    chain => {
+                        assert_eq!(model.owner(at), Some(id), "{written}: the chain is its own");
+                        chain
+                            .iter()
+                            .map(|&step| model.name(step).unwrap_or_default().to_string())
+                            .collect()
+                    }
+                }
+            })
+            .collect()
+    };
+    let chain = || vec![vec!["f".to_string(), "g".to_string()]];
+    let one = |name: &str| vec![vec![name.to_string()]];
+    assert_eq!(
+        steps("feature h inverse of f.g;", "invertingFeature"),
+        chain()
+    );
+    assert_eq!(
+        steps("feature h inverse of f.g;", "featureInverted"),
+        one("h")
+    );
+    assert_eq!(
+        steps("feature h inverse of k;", "invertingFeature"),
+        one("k")
+    );
+    for named in ["", "inverting i "] {
+        let there = format!("{named}inverse k of f.g;");
+        assert_eq!(steps(&there, "invertingFeature"), chain(), "{there}");
+        assert_eq!(steps(&there, "featureInverted"), one("k"), "{there}");
+        let back = format!("{named}inverse f.g of k;");
+        assert_eq!(steps(&back, "featureInverted"), chain(), "{back}");
+        assert_eq!(steps(&back, "invertingFeature"), one("k"), "{back}");
+    }
+}
+
 /// A package imports what a public import of the package it imports
 /// re-exports -- what a name written there resolves to, and what the
 /// model then says it imported.

@@ -488,6 +488,9 @@ impl Workspace {
                                     | SyntaxKind::REDEFINITION
                                     | SyntaxKind::REFERENCES
                                     | SyntaxKind::DISJOINT_KW
+                                    // `OwnedFeatureInverting = ... |
+                                    // invertingFeature = OwnedFeatureChain`
+                                    | SyntaxKind::INVERSE_KW
                             ) || part_kind == SyntaxKind::SUBSETTING
                                 && !is_definition;
                             match names_a_chain {

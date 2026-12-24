@@ -35,6 +35,14 @@ Without a name for the relationship the feature stands right after
 `featuring` (KerML 8.2.4.3.7), and `featureOfType` stayed unset; a name
 there that resolves to nothing went unreported.
 
+### What inverts a feature may be a chain
+
+`sysmlv2-semantics`
+
+`feature h inverse of f.g;` and `inverse h of f.g;` were read as `g`
+alone. Either end may be a chain, which the relationship owns (KerML
+8.2.4.3.6), as a disjoining already had it.
+
 ### A named `if` is the branch it declares
 
 `sysmlv2-model`

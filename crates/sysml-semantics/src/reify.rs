@@ -294,12 +294,16 @@ impl Workspace {
         let (keyword, source_prop, target_prop) = relation_ends(self.model.kind(id))?;
         let keyword = first_end_keyword(node, self.model.kind(id), keyword);
         // `subset a.b subsets c.d;` writes a chain on either side, and a
-        // subsetting is the one relationship the abstract syntax stands
-        // a chain feature under. A specialization or a typing relates
-        // types, and the published abstract syntax carries no chain
-        // beneath either.
+        // subsetting is one relationship the abstract syntax stands a
+        // chain feature under; a disjoining and an inverting take one at
+        // either end too (KerML 8.2.4.1.4, 8.2.4.3.6). A specialization or
+        // a typing relates types, and the published abstract syntax
+        // carries no chain beneath either.
         let chains = self.model.kind(id).is_a(ElementKind::Subsetting)
-            || self.model.kind(id) == ElementKind::Disjoining;
+            || matches!(
+                self.model.kind(id),
+                ElementKind::Disjoining | ElementKind::FeatureInverting
+            );
         let file = self.file_of(id);
         if let Some(operand) = operand_after(node, keyword) {
             self.resolve_operand_into(id, &operand, source_prop, stats, chains);
