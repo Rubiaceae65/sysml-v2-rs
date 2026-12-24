@@ -828,6 +828,12 @@ impl Model {
         self.elements[parent.index()].owned.push(child);
     }
 
+    /// Put what `id` owns in the order `key` gives each, those of one key
+    /// in the order they are in.
+    pub fn order_owned<K: Ord>(&mut self, id: ElementId, key: impl Fn(ElementId) -> K) {
+        self.elements[id.index()].owned.sort_by_key(|it| key(*it));
+    }
+
     /// Set a property. The name is validated against the metamodel; setting
     /// a property the metaclass does not have is an error.
     ///

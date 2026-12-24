@@ -393,4 +393,65 @@ mod tests {
             assert_eq!(first.len(), again.len());
         }
     }
+
+    /// The metaclasses of what the element of that name owns as
+    /// relationships, in order, less what nobody wrote.
+    fn owned_by(source: &str, name: &str) -> Vec<&'static str> {
+        let (model, extras) = read(source);
+        let all = stated(&model, &extras);
+        let named =
+            |it: &&StatedElement| feature(it, "declaredName") == [Stated::String(name.to_string())];
+        let owner = all.iter().find(named).unwrap();
+        let kind = |it: &Stated| {
+            let one = all.iter().find(|one| Stated::Element(one.subject) == *it);
+            let one = one.unwrap();
+            (feature(one, "isImplied") != [Stated::Boolean(true)]).then(|| one.kind.name())
+        };
+        let owned = feature(owner, "ownedRelationship").iter();
+        owned.filter_map(kind).collect()
+    }
+
+    /// `ownedRelationship` is ordered, and what a declaration writes
+    /// stands in it as it is written, whatever is made of it when: its
+    /// types, its multiplicity, its value and its ends before its body.
+    #[test]
+    fn what_is_owned_stands_in_the_order_it_is_written() {
+        assert_eq!(
+            owned_by("part def T; part x[3] : T { part y; part z :> y; }", "x"),
+            [
+                "OwningMembership",
+                "FeatureTyping",
+                "FeatureMembership",
+                "FeatureMembership"
+            ]
+        );
+        assert_eq!(
+            owned_by(
+                "part def T; part o; part x : T [3] :> o = o { part y; }",
+                "x"
+            ),
+            [
+                "FeatureTyping",
+                "OwningMembership",
+                "Subsetting",
+                "FeatureValue",
+                "FeatureMembership"
+            ]
+        );
+        assert_eq!(
+            owned_by("part def A; part def B :> A { doc /* d */ part p; }", "B"),
+            ["Subclassification", "OwningMembership", "FeatureMembership"]
+        );
+        assert_eq!(
+            owned_by(
+                "part a; part b; connection c connect a to b { doc /* d */ }",
+                "c"
+            ),
+            [
+                "EndFeatureMembership",
+                "EndFeatureMembership",
+                "OwningMembership"
+            ]
+        );
+    }
 }

@@ -10,6 +10,17 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### What an element owns stands in the order it is written
+
+`sysmlv2-model`, `sysmlv2-semantics`
+
+`ownedRelationship` is ordered, and a typing, a subsetting, an annotation
+or a connector's end was put behind the members of the body it is written
+before, because it is made once its name has resolved. `part x : T { part
+y; }` now owns its `FeatureTyping` before the membership of `y`. The place
+of an element nobody named is part of its `path()`, so the `@id` of such an
+element can change.
+
 ### What a model states, without what follows from it
 
 `sysmlv2-model`, `sysmlv2-interchange`

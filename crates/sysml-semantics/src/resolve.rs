@@ -12,10 +12,10 @@
 //! without forgetting its neighbours, or a workspace an editor keeps open
 //! grows a second copy of every relationship.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sysml_model::{ElementId, ElementKind, Role, Value};
-use sysml_syntax::{SyntaxKind, SyntaxNode};
+use sysml_syntax::{SyntaxKind, SyntaxNode, TextSize};
 
 use crate::syntax::*;
 use crate::{Clear, ResolveStats, Workspace};
@@ -459,7 +459,8 @@ impl Workspace {
                                 for depth in 1..=t.segments.len() {
                                     if let Some(step) = self.resolve_from(id, &t.segments[..depth])
                                     {
-                                        self.reify(id, is_definition, part_kind, step);
+                                        let made = self.reify(id, is_definition, part_kind, step);
+                                        self.stands_at.insert(made, t.range.start());
                                         chain.push(step);
                                     }
                                 }
@@ -493,7 +494,7 @@ impl Workspace {
                                     | SyntaxKind::INVERSE_KW
                             ) || part_kind == SyntaxKind::SUBSETTING
                                 && !is_definition;
-                            match names_a_chain {
+                            let made = match names_a_chain {
                                 true => self.reify_through(
                                     id,
                                     is_definition,
@@ -502,7 +503,8 @@ impl Workspace {
                                     target,
                                 ),
                                 false => self.reify(id, is_definition, part_kind, target),
-                            }
+                            };
+                            self.stands_at.insert(made, t.range.start());
                         }
                         None => {
                             let file = self.file_of(id);
@@ -535,9 +537,53 @@ impl Workspace {
             }
         }
         self.resolve_expression_tree(ids, &mut stats);
+        self.stand_in_order(ids);
         self.imply_for(ids);
         stats.lookups = self.lookups - began;
         stats
+    }
+    /// Put what each element owns in the order it is written.
+    ///
+    /// `ownedRelationship` is ordered, and what a declaration writes it
+    /// writes in the order of its productions: `part x : T { part y; }`
+    /// types `x` before it owns `y` (KerML 8.2.4.3.1, `FeatureDeclaration`
+    /// before `TypeBody`). The builder made the members, and a typing was
+    /// made only once its name had resolved, behind them all.
+    ///
+    /// What no text writes keeps its place behind what it was made behind.
+    fn stand_in_order(&mut self, ids: &[ElementId]) {
+        for &owner in ids {
+            let owned = self.model.owned(owner);
+            if owned.len() < 2 || !owned.iter().any(|it| self.stands_at.contains_key(it)) {
+                continue;
+            }
+            let Some(node) = self.source.get(&owner) else {
+                continue;
+            };
+            let clause = |kind: SyntaxKind| {
+                node.descendants()
+                    .take_while(|it| it.kind() != SyntaxKind::BODY)
+                    .find(|it| it.kind() == kind)
+                    .map(|it| it.text_range().start())
+            };
+            let mut last = node.text_range().start();
+            let mut at: HashMap<ElementId, TextSize> = HashMap::new();
+            for &child in owned {
+                let written = self
+                    .stands_at
+                    .get(&child)
+                    .copied()
+                    .or_else(|| match self.model.kind(child) {
+                        ElementKind::MultiplicityRange => clause(SyntaxKind::MULTIPLICITY),
+                        ElementKind::FeatureValue => clause(SyntaxKind::VALUE),
+                        _ => None,
+                    })
+                    .or_else(|| self.source.get(&child).map(|it| it.text_range().start()));
+                last = written.unwrap_or(last);
+                at.insert(child, last);
+            }
+            self.model.order_owned(owner, |child| at[&child]);
+        }
     }
     /// What a connector relates, where it wrote its ends as declarations of
     /// their own.

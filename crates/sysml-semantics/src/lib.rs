@@ -71,7 +71,7 @@ use syntax::*;
 use std::collections::{HashMap, HashSet};
 
 use sysml_model::{build_into, ElementId, ElementKind, Model, Value, Vis};
-use sysml_syntax::{parse_dialect, Dialect, Parse, SyntaxKind, SyntaxNode, TextRange};
+use sysml_syntax::{parse_dialect, Dialect, Parse, SyntaxKind, SyntaxNode, TextRange, TextSize};
 
 /// How many namespaces deep a lookup will walk through inherited
 /// members before it gives up. The corpus, standard library included,
@@ -235,9 +235,9 @@ pub struct Suggestion {
 
 /// How a connector end reached what it relates.
 enum Reached {
-    /// the name the statement wrote, and the cross multiplicity the
+    /// the name the statement wrote, where, and the cross multiplicity the
     /// builder stood up from the `[n]` written before it
-    Written(Vec<String>, Vec<usize>, Option<ElementId>),
+    Written(TextSize, Vec<String>, Vec<usize>, Option<ElementId>),
     /// the neighbour standing in for an end the statement left unwritten
     Beside(ElementId),
 }
@@ -470,6 +470,9 @@ pub struct Workspace {
     /// instead of making it again, while a declaration that really
     /// does write the same relationship twice still gets two.
     claimed: HashSet<ElementId>,
+    /// Where in its file each relationship and end resolution stood up is
+    /// written, for those a text writes: a typing at the name it names.
+    stands_at: HashMap<ElementId, TextSize>,
     unresolved: Vec<Unresolved>,
     references: Vec<Reference>,
     /// Files every element of which has been resolved. A reach never
@@ -522,6 +525,7 @@ impl Clone for Workspace {
             semantic_bases: self.semantic_bases.clone(),
             members: self.members.clone(),
             claimed: HashSet::new(),
+            stands_at: HashMap::new(),
             settled: self.settled.clone(),
             unresolved: self.unresolved.clone(),
             references: self.references.clone(),
@@ -574,6 +578,7 @@ impl Workspace {
             semantic_bases: HashMap::new(),
             members: HashMap::new(),
             claimed: HashSet::new(),
+            stands_at: HashMap::new(),
             settled: HashSet::new(),
             unresolved: Vec::new(),
             references: Vec::new(),

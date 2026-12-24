@@ -39,7 +39,8 @@ impl Workspace {
                     target: def,
                     from: usage,
                 });
-                self.reify(usage, false, SyntaxKind::TYPING, def);
+                let made = self.reify(usage, false, SyntaxKind::TYPING, def);
+                self.stands_at.insert(made, target.range.start());
             }
             None => {
                 self.record_miss(self.file_of(usage), target.range, &target.segments, stats);
@@ -88,7 +89,7 @@ impl Workspace {
         is_definition: bool,
         part: SyntaxKind,
         target: ElementId,
-    ) {
+    ) -> ElementId {
         // `port pt : ~PD;` types the port by the conjugate `PD`
         // owns, and the grammar writes that typing as a metaclass of
         // its own: `ConjugatedPortTyping : ConjugatedPortTyping = '~'
@@ -101,7 +102,7 @@ impl Workspace {
         if kind == ElementKind::FeatureTyping
             && self.model.kind(target) == ElementKind::ConjugatedPortDefinition
         {
-            self.reified(
+            return self.reified(
                 elem,
                 ElementKind::ConjugatedPortTyping,
                 &[
@@ -110,7 +111,6 @@ impl Workspace {
                     ("conjugatedPortDefinition", Value::Ref(target)),
                 ],
             );
-            return;
         }
         self.reified(
             elem,
@@ -119,7 +119,7 @@ impl Workspace {
                 (source_prop, Value::Ref(elem)),
                 (target_prop, Value::Ref(target)),
             ],
-        );
+        )
     }
     /// What a dotted operand names: the chain, not the feature at the end.
     ///
@@ -163,7 +163,7 @@ impl Workspace {
         part: SyntaxKind,
         written: (&[String], &[usize]),
         target: ElementId,
-    ) {
+    ) -> ElementId {
         let (segments, steps) = written;
         if steps.len() < 2 {
             return self.reify(elem, is_definition, part, target);
@@ -200,6 +200,7 @@ impl Workspace {
         self.claimed.insert(relationship);
         let feature = self.chain_feature(relationship, chain);
         self.try_set(relationship, target_prop, Value::Ref(feature));
+        relationship
     }
     /// What each step of a dotted operand resolved to, from `scope`.
     fn chain_steps(
@@ -390,6 +391,7 @@ impl Workspace {
                     related.push(target);
                     let cross = self.cross_multiplicity(id, &operand);
                     reached.push(Reached::Written(
+                        range.start(),
                         segments,
                         operand_chain_steps(&operand),
                         cross,
@@ -497,10 +499,15 @@ impl Workspace {
         self.claimed.extend(declared);
         for step in reached {
             match step {
-                Reached::Written(segments, steps, cross) => {
-                    self.reify_end(holder, &segments, &steps, cross)
+                Reached::Written(at, segments, steps, cross) => {
+                    let end = self.reify_end(holder, &segments, &steps, cross);
+                    self.stands_at.insert(end, at);
                 }
-                Reached::Beside(target) => self.end_reaching(holder, vec![target], None),
+                // the end the statement leaves unwritten comes first
+                Reached::Beside(target) => {
+                    let end = self.end_reaching(holder, vec![target], None);
+                    self.stands_at.insert(end, node.text_range().start());
+                }
             }
         }
         if !related.is_empty() {
@@ -589,7 +596,7 @@ impl Workspace {
                         // and a rename has to reach every one of them
                         let at = segment_ranges(&qname);
                         self.record(id, file, range, last_name_range(&operand), &at, target);
-                        self.reified(
+                        let made = self.reified(
                             id,
                             ElementKind::Annotation,
                             &[
@@ -597,6 +604,7 @@ impl Workspace {
                                 ("annotatedElement", Value::Ref(target)),
                             ],
                         );
+                        self.stands_at.insert(made, range.start());
                     }
                     None => {
                         self.record_miss(file, range, &segments, stats);
@@ -624,7 +632,8 @@ impl Workspace {
                     stats.resolved += 1;
                     let at = segment_ranges(&qname);
                     self.record(id, file, range, last_name_range(&qname), &at, target);
-                    self.reify(id, false, SyntaxKind::TYPING, target);
+                    let made = self.reify(id, false, SyntaxKind::TYPING, target);
+                    self.stands_at.insert(made, range.start());
                 }
                 // `#nope part x;` annotates `x` with nothing at all
                 None => self.record_miss(file, range, &segments, stats),
@@ -914,7 +923,7 @@ impl Workspace {
         segments: &[String],
         steps: &[usize],
         cross: Option<ElementId>,
-    ) {
+    ) -> ElementId {
         let mut chain = Vec::new();
         // the full path already resolved, so every prefix normally does too
         for &depth in steps {
@@ -922,7 +931,7 @@ impl Workspace {
                 chain.push(step);
             }
         }
-        self.end_reaching(connector, chain, cross);
+        self.end_reaching(connector, chain, cross)
     }
     /// The cross multiplicity written before an end: the `[1]` of `connect
     /// [1] p1 to [0..*] p2`.
@@ -957,7 +966,7 @@ impl Workspace {
         connector: ElementId,
         chain: Vec<ElementId>,
         cross: Option<ElementId>,
-    ) {
+    ) -> ElementId {
         // What a connector relates it relates through ends of its own:
         // `EndFeatureMembership` is how the standard owns one, which is also what
         // tells such a feature from a member the source wrote as a reference.
@@ -1028,6 +1037,7 @@ impl Workspace {
                 self.chainings(end, chain);
             }
         }
+        end
     }
     /// Stand the last step of what a flow end names up as the feature that
     /// flows through it.
