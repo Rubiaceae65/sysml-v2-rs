@@ -19,6 +19,14 @@ without a name did, and neither did `if n > 1 action t { ... } else if
 ...` (SysML 8.2.2.17.7, `ActionBodyParameter : ActionUsage = ( 'action'
 UsageDeclaration? )? '{' ActionBodyItem* '}'`).
 
+### A KerML feature that says `composite` is composite
+
+`sysmlv2-model`
+
+`composite feature c;` was built with `isComposite = false` where no type
+owns the feature, or where it has a direction. The word says it wherever
+the feature stands (KerML 8.2.4.3.1, `isComposite ?= 'composite'`).
+
 ### A named `if` is the branch it declares
 
 `sysmlv2-model`

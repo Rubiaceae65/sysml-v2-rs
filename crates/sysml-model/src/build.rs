@@ -311,6 +311,14 @@ fn build_node(
                 && !directed
                 && is_composite(node, kind, model.kind(owner))
         });
+        // KerML writes it, and it is so wherever the feature stands and
+        // whatever else the prefix says: `( isComposite ?= 'composite' |
+        // isPortion ?= 'portion' )?` (8.2.4.3.1). A `composite feature c;`
+        // of a package was built as one that says nothing.
+        let composite = match kind.is_a(ElementKind::Usage) {
+            true => composite,
+            false => has_token(node, SyntaxKind::COMPOSITE_KW),
+        };
         model.set(id, "isComposite", Value::Bool(composite));
     }
     // `port def P` defines two things. The standard has a
@@ -2838,6 +2846,8 @@ fn member_role(node: &SyntaxNode) -> Option<Role> {
 /// a connector end, and anything with no featuring type. SysML adds that a
 /// port owns nothing composite but its nested ports. Everything else a
 /// type owns is composite.
+///
+/// Asked of a usage: a feature declared in KerML says it with a word.
 fn is_composite(node: &SyntaxNode, kind: ElementKind, owning: ElementKind) -> bool {
     if scope_has(node, SyntaxKind::REF_KW)
         || kind == ElementKind::ReferenceUsage
@@ -2853,15 +2863,10 @@ fn is_composite(node: &SyntaxNode, kind: ElementKind, owning: ElementKind) -> bo
     if kind.is_a(ElementKind::AttributeUsage) || kind.is_a(ElementKind::EventOccurrenceUsage) {
         return false;
     }
-    // The two notations default the other way about. KerML writes
-    // `composite feature ...` where it means one, and the metamodel
-    // declares `isComposite = false` for everything else; SysML's `part
-    // wheel;` is what its owner is made of unless it says `ref`. So a
+    // The two notations default the other way about: SysML's `part
+    // wheel;` is what its owner is made of unless it says `ref`, and a
     // feature declared in KerML is composite only where it says so,
-    // and a usage is composite unless it says otherwise.
-    if !kind.is_a(ElementKind::Usage) {
-        return has_token(node, SyntaxKind::COMPOSITE_KW);
-    }
+    // which the caller reads off the word itself.
     // `validateAttributeDefinitionFeatures` and its usage twin --
     // "the features of an attribute are all referential". A data value
     // has no parts, so nothing declared inside one is something it is
@@ -4729,6 +4734,36 @@ mod tests {
         // a body with no condition stays the plain action it is
         let (kind, ..) = read("action def A { action q { action x; } }\n");
         assert_eq!(kind, ElementKind::ActionUsage);
+    }
+
+    /// The word says it wherever the feature stands: `BasicFeaturePrefix =
+    /// ... ( isComposite ?= 'composite' | isPortion ?= 'portion' )?` (KerML
+    /// 8.2.4.3.1), with no condition on what owns the feature.
+    #[test]
+    fn a_kerml_feature_that_says_composite_is_composite_wherever_it_stands() {
+        for (around, close) in [("", ""), ("package P { ", " }"), ("class V { ", " }")] {
+            for (written, expected) in [
+                ("composite feature c;", true),
+                ("abstract composite feature c;", true),
+                ("composite c;", true),
+                ("feature c;", false),
+                ("portion feature c;", false),
+            ] {
+                let text = format!("{around}{written}{close}");
+                let parse = sysml_syntax::parse_dialect(&text, sysml_syntax::Dialect::KerML);
+                assert!(parse.ok(), "{text}: {:?}", parse.errors());
+                let (model, _) = build_model(&parse);
+                let feature = model
+                    .ids()
+                    .find(|&id| model.name(id) == Some("c"))
+                    .unwrap_or_else(|| panic!("{text}: `c` is declared"));
+                assert_eq!(
+                    model.get(feature, "isComposite"),
+                    Some(&Value::Bool(expected)),
+                    "{text}"
+                );
+            }
+        }
     }
 
     /// `action q if n > 1 action t { ... }`: `ActionBodyParameter = ( 'action'
