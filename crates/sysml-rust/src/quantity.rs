@@ -180,6 +180,7 @@ fn number(model: &Model, expression: ElementId, seen: &mut Vec<ElementId>) -> Op
     match model.maybe(expression, "value") {
         Some(Value::Int(int)) => return Some(*int as f64),
         Some(Value::Real(real)) => return Some(*real),
+        Some(Value::Digits(digits)) => return digits.parse().ok(),
         _ => {}
     }
     match model.kind(expression) {

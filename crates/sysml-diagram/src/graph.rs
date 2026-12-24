@@ -2945,6 +2945,7 @@ fn expression_text(model: &Model, expression: ElementId) -> String {
     match model.maybe(expression, "value") {
         Some(Value::Int(int)) => return int.to_string(),
         Some(Value::Real(real)) => return format!("{real:?}"),
+        Some(Value::Digits(digits)) => return digits.clone(),
         Some(Value::Bool(bool)) => return bool.to_string(),
         // written back the way SysML quotes it, or `"say \"hi\""` comes
         // out as `"say "hi""`, which reads as two strings and a name

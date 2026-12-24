@@ -10,6 +10,19 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A number is held as it is written
+
+`sysmlv2-model`, `sysmlv2-interchange`, `sysmlv2-semantics`,
+`sysmlv2-diagram`, `sysmlv2-rust`, `sysmlv2-cli`
+
+An integer past an `i64` was no literal but an expression kept as text,
+and a real was the nearest `f64`. `Value::Digits` holds the digits of
+either where an `i64` or an `f64` is not the number written, and
+`sysml_model::decimal` gives the one spelling of a decimal number. JSON
+has it as a string, as it has a number that is not finite. `-2` is the
+operator applied to `2`, as the grammar has it, and no literal;
+`declared_value` still answers `-2`.
+
 ### A name in an expression says what it names, feature or not
 
 `sysmlv2-model`, `sysmlv2-semantics`

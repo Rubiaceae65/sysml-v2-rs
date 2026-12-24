@@ -288,6 +288,7 @@ fn describe(model: &Model, extras: &Extras, id: ElementId, out: &mut String) {
             Value::Real(r) => {
                 let _ = write!(out, "{r:?}");
             }
+            Value::Digits(digits) => out.push_str(digits),
             Value::String(text) => {
                 let _ = write!(out, "{text:?}");
             }
@@ -1178,6 +1179,9 @@ impl Writing<'_> {
                             // read back from that text
                             Value::Real(r) if !r.is_finite() => Json::from(r.to_string()),
                             Value::Real(r) => Json::from(*r),
+                            // nor a number past what its readers take
+                            // for one, which goes the same way
+                            Value::Digits(digits) => Json::from(digits.clone()),
                             Value::String(text) => Json::from(text.clone()),
                             Value::EnumLit(lit) => Json::from(*lit),
                             Value::Ref(r) => self.reference(r),
@@ -2660,13 +2664,15 @@ fn convert_value(
         }
         (FeatureType::Data(PrimitiveType::Boolean), Json::Bool(b)) => Some(Value::Bool(*b)),
         (FeatureType::Data(PrimitiveType::Real), Json::Number(n)) => n.as_f64().map(Value::Real),
-        (FeatureType::Data(PrimitiveType::Real), Json::String(text)) => {
-            text.parse::<f64>().ok().map(Value::Real)
-        }
+        (FeatureType::Data(PrimitiveType::Real), Json::String(text)) => Value::real(text),
         (
             FeatureType::Data(PrimitiveType::Integer | PrimitiveType::UnlimitedNatural),
             Json::Number(n),
-        ) => n.as_i64().map(Value::Int),
+        ) => Value::integer(&n.to_string()),
+        (
+            FeatureType::Data(PrimitiveType::Integer | PrimitiveType::UnlimitedNatural),
+            Json::String(text),
+        ) => Value::integer(text),
         (FeatureType::Data(PrimitiveType::String), Json::String(s)) => {
             Some(Value::String(s.clone()))
         }
@@ -4302,7 +4308,6 @@ mod tests {
             json!([{ "@type": "PartDefinition", "@id": "a", "isAbstract": "yes" }]),
             json!([{ "@type": "PartDefinition", "@id": "a", "declaredName": 5 }]),
             json!([{ "@type": "LiteralInteger", "@id": "a", "value": 1.5 }]),
-            json!([{ "@type": "LiteralInteger", "@id": "a", "value": 18446744073709551615u64 }]),
             json!([
                 { "@type": "Membership", "@id": "m", "memberElement": [{ "@id": "a" }] },
                 { "@type": "PartDefinition", "@id": "a" },
@@ -4324,6 +4329,12 @@ mod tests {
         let right = json!([{ "@type": "PartDefinition", "@id": "a",
             "isAbstract": true, "declaredName": null, "visibility": "nowhere" }]);
         assert!(from_json(&right).is_ok());
+        // an integer has no largest one
+        let large =
+            json!([{ "@type": "LiteralInteger", "@id": "a", "value": 18446744073709551615u64 }]);
+        let (model, roots) = from_json(&large).unwrap();
+        let digits = Value::Digits("18446744073709551615".to_string());
+        assert_eq!(model.get(roots[0], "value"), Some(&digits));
     }
 
     /// An element that cannot be read is said to be unreadable, and why.

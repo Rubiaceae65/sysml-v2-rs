@@ -91,7 +91,7 @@ pub enum Stated {
     Boolean(bool),
     /// Of an `Integer` or an `UnlimitedNatural`, in decimal digits.
     Integer(String),
-    /// Of a `Real`, as it is written.
+    /// Of a `Real`: the number, as [`sysml_model::decimal`] spells it.
     Real(String),
     /// Of a `String`.
     String(String),
@@ -178,7 +178,10 @@ fn value(meta: &FeatureMeta, written: &Json, subject: &dyn Fn(&Json) -> Subject)
         FeatureType::Data(PrimitiveType::Integer | PrimitiveType::UnlimitedNatural) => {
             Stated::Integer(text())
         }
-        FeatureType::Data(PrimitiveType::Real) => Stated::Real(text()),
+        FeatureType::Data(PrimitiveType::Real) => {
+            let text = text();
+            Stated::Real(sysml_model::decimal(&text).unwrap_or(text))
+        }
         FeatureType::Data(PrimitiveType::String) => Stated::String(text()),
     }
 }
@@ -371,7 +374,8 @@ mod tests {
             "package Q { private import P::*; package P { enum def E { a; b; } calc def F { in x : E; x == E::a } }\
              \trequirement def R { subject s; assume constraint { true } require constraint { 1 < 2.5 } }\
              \tport def I { out item i; } part p { port q : ~I; } part r { port q : I; } connect p.q to r.q;\
-             \taction t { accept after 5; then send 1 to p; if n > 1 { } } attribute n = \"five\"; }",
+             \taction t { accept after 5; then send 1 to p; if n > 1 { } } attribute n = \"five\";\
+             \tattribute big = 123456789012345678901; attribute far = 1.5e400; attribute minus = -2.50; }",
         ] {
             let mut ws = sysml_semantics::Workspace::new();
             ws.add_file("m.sysml", source);
@@ -507,5 +511,26 @@ mod tests {
             functions += 1;
         }
         assert_eq!((to_self, functions), (1, 1));
+    }
+
+    /// A number is stated as it is, whatever its size, under one spelling.
+    #[test]
+    fn a_number_is_stated_exactly() {
+        let numbers = |source: &str| {
+            let (model, extras) = read(source);
+            let all = stated(&model, &extras);
+            let values = all.iter().flat_map(|it| feature(it, "value").to_vec());
+            values.collect::<Vec<_>>()
+        };
+        let real = |it: &str| Stated::Real(it.to_string());
+        let integer = |it: &str| Stated::Integer(it.to_string());
+        assert_eq!(
+            numbers("attribute a = 1.500; attribute b = 6.02214076E+23; attribute c = 1e400; attribute d = 0.10000000000000000000001;"),
+            [real("15e-1"), real("602214076e15"), real("1e400"), real("10000000000000000000001e-23")]
+        );
+        assert_eq!(
+            numbers("attribute a = 007; attribute b = 9223372036854775808; attribute c = -1;"),
+            [integer("7"), integer("9223372036854775808"), integer("1")]
+        );
     }
 }

@@ -2392,6 +2392,12 @@ impl Writer<'_> {
             (K::LiteralInfinity, _) => Some("*".to_string()),
             (K::LiteralInteger, Some(Value::Int(n))) => Some(n.to_string()),
             (K::LiteralRational, Some(Value::Real(r))) => Some(format!("{r:?}")),
+            (K::LiteralInteger, Some(Value::Digits(digits))) => Some(digits.clone()),
+            // a real is told from an integer by its point or its power
+            (K::LiteralRational, Some(Value::Digits(digits))) => Some(match digits.contains('e') {
+                true => digits.clone(),
+                false => format!("{digits}.0"),
+            }),
             (K::LiteralBoolean, Some(Value::Bool(b))) => Some(b.to_string()),
             (K::LiteralString, Some(Value::String(s))) => Some(string(s)),
             _ => None,

@@ -976,9 +976,9 @@ fn bound_expression(
         }
     }
     let (kind, value) = match single {
-        Some(DECIMAL) => match written.parse() {
-            Ok(int) => (ElementKind::LiteralInteger, Value::Int(int)),
-            Err(_) => (
+        Some(DECIMAL) => match Value::integer(written.trim()) {
+            Some(value) => (ElementKind::LiteralInteger, value),
+            None => (
                 ElementKind::FeatureReferenceExpression,
                 Value::String(written.clone()),
             ),
@@ -1573,30 +1573,9 @@ fn valueless_literal(written: &SyntaxNode) -> Option<ElementKind> {
 }
 
 /// The literal a value clause holds, when it holds one this model reifies.
-/// `-2` arrives as a unary minus around the literal and is folded here.
+/// `-2` is none: it is the operator applied to one.
 fn literal_value(written: &SyntaxNode) -> Option<(ElementKind, Value)> {
     use SyntaxKind::*;
-    if written.kind() == UNARY_EXPR {
-        let mut parts = written.children_with_tokens().filter(|part| {
-            !part
-                .as_token()
-                .is_some_and(|token| token.kind().is_trivia())
-        });
-        let minus = parts.next()?.into_token()?.kind() == MINUS;
-        let inner = parts.next()?.into_node()?;
-        if !minus || parts.next().is_some() {
-            return None;
-        }
-        return match literal_value(&inner)? {
-            (ElementKind::LiteralInteger, Value::Int(int)) => {
-                Some((ElementKind::LiteralInteger, Value::Int(-int)))
-            }
-            (ElementKind::LiteralRational, Value::Real(real)) => {
-                Some((ElementKind::LiteralRational, Value::Real(-real)))
-            }
-            _ => None,
-        };
-    }
     if written.kind() != LITERAL {
         return None;
     }
@@ -1604,16 +1583,8 @@ fn literal_value(written: &SyntaxNode) -> Option<(ElementKind, Value)> {
         .children_with_tokens()
         .find_map(sysml_syntax::SyntaxElement::into_token)?;
     match token.kind() {
-        DECIMAL => token
-            .text()
-            .parse()
-            .ok()
-            .map(|int| (ElementKind::LiteralInteger, Value::Int(int))),
-        REAL => token
-            .text()
-            .parse()
-            .ok()
-            .map(|real| (ElementKind::LiteralRational, Value::Real(real))),
+        DECIMAL => Value::integer(token.text()).map(|value| (ElementKind::LiteralInteger, value)),
+        REAL => Value::real(token.text()).map(|value| (ElementKind::LiteralRational, value)),
         TRUE_KW => Some((ElementKind::LiteralBoolean, Value::Bool(true))),
         FALSE_KW => Some((ElementKind::LiteralBoolean, Value::Bool(false))),
         STRING => Some((
@@ -3377,14 +3348,18 @@ mod tests {
             assert!(model.owned(value).is_empty(), "{written}");
         }
 
-        // a literal no reification exists for -- an integer too large
-        // for the model's -- stays an expression kept as text
+        // an integer has no largest one: past an `i64` it is the literal
+        // it is all the same
         let (model, roots) = build_model(&sysml_syntax::parse(
             "attribute n = 99999999999999999999;\n",
         ));
         let membership = model.owned(roots[0])[0];
         let kept = reference(&model, membership, "value").unwrap();
-        assert_eq!(model.kind(kept), ElementKind::Expression);
+        assert_eq!(model.kind(kept), ElementKind::LiteralInteger);
+        assert_eq!(
+            model.maybe(kept, "value"),
+            Some(&Value::Digits("99999999999999999999".to_string()))
+        );
     }
 
     /// `a#(1, 2)` and `a[1, 2]` hand over what is indexed and one
@@ -4243,27 +4218,33 @@ mod tests {
         assert_eq!(model.maybe(literal, "value"), Some(&Value::Bool(false)));
     }
 
+    /// The notation has no negative literal: `-2` is `UnaryOperatorExpression
+    /// : OperatorExpression` applied to `2` (KerML 8.2.5.8.1), and reads as
+    /// the number it is where a declared value is asked for.
     #[test]
-    fn a_negative_default_is_still_a_literal() {
+    fn a_negative_default_is_the_operator_applied_to_a_literal() {
         let (model, roots) = build_model(&sysml_syntax::parse(
             "part def M {\n\tattribute shift = -2;\n\tattribute drop = -1.5;\n\tattribute odd = -true;\n}\n",
         ));
-        let value_of = |at: usize| {
-            let attribute = model.owned(roots[0])[at];
-            let literal = reference(&model, model.owned(attribute)[0], "value").unwrap();
-            (model.kind(literal), model.maybe(literal, "value").cloned())
-        };
+        let attribute = |at: usize| model.owned(roots[0])[at];
+        for at in 0..3 {
+            let value = reference(&model, model.owned(attribute(at))[0], "value").unwrap();
+            assert_eq!(model.kind(value), ElementKind::OperatorExpression);
+            assert_eq!(
+                model.maybe(value, "operator").and_then(Value::as_str),
+                Some("-")
+            );
+        }
+        let declared = |at: usize| crate::declared_value(&model, attribute(at)).unwrap();
         assert_eq!(
-            value_of(0),
-            (ElementKind::LiteralInteger, Some(Value::Int(-2)))
+            declared(0),
+            crate::Declared::Literal(crate::Literal::Int(-2))
         );
         assert_eq!(
-            value_of(1),
-            (ElementKind::LiteralRational, Some(Value::Real(-1.5)))
+            declared(1),
+            crate::Declared::Literal(crate::Literal::Real(-1.5))
         );
-        // a minus on something that is not a number is the invocation
-        // it is written as, and folds into no literal
-        assert_eq!(value_of(2).0, ElementKind::OperatorExpression);
+        assert_eq!(declared(2), crate::Declared::Text("-true".to_string()));
     }
 
     /// The element a property points at, when it points at one.

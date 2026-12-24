@@ -2086,6 +2086,7 @@ impl Scope<'_> {
             Some(Value::EnumLit(it)) => Val::Str(it.to_string()),
             Some(Value::Int(it)) => Val::Int(*it),
             Some(Value::Real(_)) => Val::Unknown(format!("`{name}` holds a real number")),
+            Some(Value::Digits(_)) => Val::Unknown(format!("`{name}` holds a number of any size")),
             Some(Value::Ref(it)) => Val::Elem(*it),
             Some(Value::RefList(them)) => Val::Set(them.iter().map(|&it| Val::Elem(it)).collect()),
             // A derived property is never stored -- the metamodel says

@@ -27,7 +27,10 @@ mod build;
 /// `codegen` feature: it is a development tool, not part of the model.
 #[cfg(feature = "codegen")]
 pub mod codegen;
+mod number;
 mod stored;
+
+pub use number::decimal;
 #[rustfmt::skip]
 pub mod generated;
 
@@ -402,6 +405,9 @@ pub fn declared_value(model: &Model, usage: ElementId) -> Option<Declared> {
         .copied()
         .find(|&child| model.kind(child) == ElementKind::FeatureValue)?;
     let expression = model.maybe(membership, "value")?.as_id()?;
+    if let Some(negative) = negated(model, expression) {
+        return Some(Declared::Literal(negative));
+    }
     let literal = match model.maybe(expression, "value") {
         Some(Value::Real(real)) => Literal::Real(*real),
         Some(Value::Int(int)) => Literal::Int(*int),
@@ -410,6 +416,32 @@ pub fn declared_value(model: &Model, usage: ElementId) -> Option<Declared> {
         _ => return expression_text(model, expression).map(Declared::Text),
     };
     Some(Declared::Literal(literal))
+}
+
+/// The number `-2` is: the notation has no negative literal, and a model
+/// holds the operator applied to one.
+fn negated(model: &Model, expression: ElementId) -> Option<Literal> {
+    if model.kind(expression) != ElementKind::OperatorExpression
+        || model.maybe(expression, "operator")?.as_str() != Some("-")
+    {
+        return None;
+    }
+    let arguments = model.owned(expression).iter().filter(|&&it| {
+        model.kind(it) == ElementKind::Feature && model.member_role(it) != Some(Role::Return)
+    });
+    let [argument] = arguments.collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let value = model
+        .owned(*argument)
+        .iter()
+        .find(|&&it| model.kind(it) == ElementKind::FeatureValue)?;
+    let operand = model.maybe(*value, "value")?.as_id()?;
+    match model.maybe(operand, "value")? {
+        Value::Int(int) => Some(Literal::Int(-int)),
+        Value::Real(real) => Some(Literal::Real(-real)),
+        _ => None,
+    }
 }
 
 /// One end of a declared multiplicity.
@@ -580,9 +612,9 @@ fn fits(meta: &FeatureMeta, value: &Value) -> bool {
         (FeatureType::Data(PrimitiveType::Boolean), Value::Bool(_)) => true,
         (
             FeatureType::Data(PrimitiveType::Integer | PrimitiveType::UnlimitedNatural),
-            Value::Int(_),
+            Value::Int(_) | Value::Digits(_),
         ) => true,
-        (FeatureType::Data(PrimitiveType::Real), Value::Real(_)) => true,
+        (FeatureType::Data(PrimitiveType::Real), Value::Real(_) | Value::Digits(_)) => true,
         (FeatureType::Data(PrimitiveType::String), Value::String(_)) => true,
         (FeatureType::Enumeration(_), Value::EnumLit(_)) => true,
         (FeatureType::Class(_), Value::Ref(_)) => true,
@@ -610,8 +642,11 @@ pub enum Value {
     Bool(bool),
     /// An `Integer`, or an `UnlimitedNatural` that is not `*`.
     Int(i64),
-    /// A `Real`.
+    /// A `Real` whose decimal digits are those of the nearest `f64`.
     Real(f64),
+    /// An `Integer` past an `i64`, or a `Real` that is no `f64` as it is
+    /// written: the number, as [`decimal`] spells it.
+    Digits(String),
     /// A `String`.
     String(String),
     /// A literal of one of the metamodel enumerations (e.g. `"private"`).
