@@ -292,6 +292,7 @@ impl Workspace {
         stats: &mut ResolveStats,
     ) -> Option<()> {
         let (keyword, source_prop, target_prop) = relation_ends(self.model.kind(id))?;
+        let keyword = first_end_keyword(node, self.model.kind(id), keyword);
         // `subset a.b subsets c.d;` writes a chain on either side, and a
         // subsetting is the one relationship the abstract syntax stands
         // a chain feature under. A specialization or a typing relates

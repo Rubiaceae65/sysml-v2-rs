@@ -765,6 +765,23 @@ pub(crate) fn relation_ends(kind: ElementKind) -> Option<(SyntaxKind, &'static s
     Some(ends)
 }
 
+/// The keyword the first end of this very statement follows, where the
+/// notation leaves out the one [`relation_ends`] names.
+///
+/// `TypeFeaturing = 'featuring' ( Identification 'of' )? featureOfType 'by'
+/// featuringType` (KerML 8.2.4.3.7): the `of` closes the name, and with no
+/// name the feature stands right after `featuring`.
+pub(crate) fn first_end_keyword(
+    node: &SyntaxNode,
+    kind: ElementKind,
+    keyword: SyntaxKind,
+) -> SyntaxKind {
+    match kind {
+        ElementKind::TypeFeaturing if !has_leading(node, keyword) => SyntaxKind::FEATURING_KW,
+        _ => keyword,
+    }
+}
+
 /// The reference written directly after `keyword`, if the next thing is one.
 pub(crate) fn operand_after(node: &SyntaxNode, keyword: SyntaxKind) -> Option<SyntaxNode> {
     operand_after_in(node, keyword, node.text_range())

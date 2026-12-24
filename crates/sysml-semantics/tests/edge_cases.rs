@@ -4584,6 +4584,55 @@ fn inverting_and_featuring_relate_what_they_name() {
     assert!(featured.contains(&some("f", "A")), "{featured:?}");
 }
 
+/// `featuring f by T;` names no relationship: the `Identification 'of'` of
+/// `TypeFeaturing = 'featuring' ( Identification 'of' )? featureOfType 'by'
+/// featuringType` (KerML 8.2.4.3.7) is what an `of` closes, and without one
+/// the feature stands right after the keyword.
+#[test]
+fn a_featuring_without_a_name_says_which_feature_it_is_of() {
+    for (written, named) in [
+        ("featuring f by A;", None),
+        ("featuring of f by A;", None),
+        ("featuring t of f by A;", Some("t")),
+        ("featuring c.f by A;", None),
+    ] {
+        let ws = ws(&[(
+            "k.kerml",
+            &format!(
+                "package P {{ classifier A {{ feature f; }} feature f; feature c : A; {written} }}"
+            ),
+        )]);
+        assert!(
+            ws.unresolved().is_empty(),
+            "{written}: {:?}",
+            ws.unresolved()
+        );
+        let model = ws.model();
+        let featuring = model
+            .ids()
+            .find(|&id| {
+                model.kind(id) == ElementKind::TypeFeaturing
+                    && model.get(id, "featuringType").is_some()
+            })
+            .unwrap_or_else(|| panic!("{written}: it relates nothing"));
+        let end = |prop| {
+            model
+                .get(featuring, prop)
+                .and_then(sysml_model::Value::as_id)
+                .and_then(|at| model.name(at))
+        };
+        assert_eq!(end("featureOfType"), Some("f"), "{written}");
+        assert_eq!(end("featuringType"), Some("A"), "{written}");
+        assert_eq!(model.name(featuring), named, "{written}");
+    }
+    let ws = ws(&[(
+        "k.kerml",
+        "package P { classifier A; featuring nope by A; }",
+    )]);
+    let missing: Vec<&str> = ws.unresolved().iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(missing, ["nope"]);
+}
+
 /// A package imports what a public import of the package it imports
 /// re-exports -- what a name written there resolves to, and what the
 /// model then says it imported.

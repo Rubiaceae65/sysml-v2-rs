@@ -27,6 +27,14 @@ UsageDeclaration? )? '{' ActionBodyItem* '}'`).
 owns the feature, or where it has a direction. The word says it wherever
 the feature stands (KerML 8.2.4.3.1, `isComposite ?= 'composite'`).
 
+### `featuring f by T;` says which feature it is of
+
+`sysmlv2-semantics`
+
+Without a name for the relationship the feature stands right after
+`featuring` (KerML 8.2.4.3.7), and `featureOfType` stayed unset; a name
+there that resolves to nothing went unreported.
+
 ### A named `if` is the branch it declares
 
 `sysmlv2-model`
