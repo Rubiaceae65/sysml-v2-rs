@@ -24,6 +24,10 @@ pub struct Built {
     /// and a subject is a kind of parameter, so what an expression is
     /// cannot be told from the metaclass afterwards.
     pub expressions: Vec<ElementId>,
+    /// The expressions that are a statement of their own, each with the
+    /// statement: `mass * speed` ending a calculation body. What names it
+    /// writes nothing around it says.
+    pub statements: Vec<(ElementId, SyntaxNode)>,
     /// Which notation the file was written in. The two share a syntax
     /// tree but not a set of metaclasses, so a node that names no kind
     /// becomes a different thing in each.
@@ -44,6 +48,7 @@ pub fn build_into(model: &mut Model, parse: &Parse) -> Built {
         roots: Vec::new(),
         source: Vec::new(),
         expressions: Vec::new(),
+        statements: Vec::new(),
         dialect: parse.dialect(),
     };
     for child in parse.syntax().children() {
@@ -115,11 +120,16 @@ fn build_node(
             sysml_syntax::Dialect::KerML => ElementKind::MetadataFeature,
             sysml_syntax::Dialect::SysML => ElementKind::MetadataUsage,
         }),
-        // `mass * speed` ending a calculation body -- the result
-        // expression, kept as the text the author wrote the way a guard
-        // is. `if c { ... }` structured control is not a result.
+        // `mass * speed` ending a calculation body: `ResultExpressionMember
+        // : ResultExpressionMembership = ownedRelatedElement +=
+        // OwnedExpression` owns the expression itself (KerML 8.2.5.7.2).
+        // `if c { ... }` structured control is not a result.
         EXPR_STMT if node.children().all(|child| child.kind() != BODY) => {
-            Some(ElementKind::Expression)
+            let (owner, written) = owner.zip(node.children().next())?;
+            let result = value_expression(model, owner, &written, built);
+            model.set_member_role(result, Role::Result);
+            built.statements.push((result, node.clone()));
+            return Some(result);
         }
         _ => None,
     };
@@ -418,17 +428,6 @@ fn build_node(
             // `validateElementFilterMembershipConditionIsBoolean` reads.
             let condition = value_expression(model, id, &written, built);
             model.set(id, "condition", Value::Ref(condition));
-        }
-    }
-    if kind == ElementKind::Expression && node.kind() == EXPR_STMT {
-        model.set_member_role(id, Role::Result);
-        if let Some(written) = node.children().next() {
-            represent_textually(model, id, written.text().to_string().trim());
-            // and what it says, built the way a value is: `xs->forAll {in
-            // x : T; x > 0}` hands over a body that declares the `x` it
-            // names. Kept as text alone, the body declared nothing, and
-            // neither `x` nor its `T` was ever looked up.
-            builds_what_it_says(model, id, Some(written), built);
         }
     }
     if kind == ElementKind::TransitionUsage {
@@ -1203,12 +1202,18 @@ fn value_expression(
         represent_textually(model, expression, written.text().to_string().trim());
         return expression;
     }
-    let expression = model.create(ElementKind::Expression);
-    model.add_owned(membership, expression);
     // `xs->select { in x; x > 0 }` -- a body expression declares the
     // parameters it is handed, and what it says names them. Kept as text
-    // alone, `x` stood for nothing anywhere in the model.
+    // alone, `x` stood for nothing anywhere in the model. It refers to the
+    // expression the braces hold, which is a feature of its own:
+    // `BodyExpression : FeatureReferenceExpression = ownedRelationship +=
+    // ExpressionBodyMember` (KerML 8.2.5.8.3).
     if written.kind() == SyntaxKind::BODY_EXPR {
+        let reference = model.create(ElementKind::FeatureReferenceExpression);
+        model.add_owned(membership, reference);
+        let expression = model.create(ElementKind::Expression);
+        model.add_owned(reference, expression);
+        model.set(reference, "referent", Value::Ref(expression));
         for member in written.children() {
             // `{in x : T; ...}` declares a parameter; what else the body
             // declares -- `private attribute lbcf = lugBolts#(i).frame;`
@@ -1236,7 +1241,12 @@ fn value_expression(
             model.set(parameter, "direction", Value::EnumLit(direction));
             built.source.push((parameter, member));
         }
+        results_in(model, reference);
+        represent_textually(model, reference, written.text().to_string().trim());
+        return reference;
     }
+    let expression = model.create(ElementKind::Expression);
+    model.add_owned(membership, expression);
     represent_textually(model, expression, written.text().to_string().trim());
     expression
 }
@@ -1645,11 +1655,7 @@ fn filter_package(
         let Some(written) = filter.children().next() else {
             continue;
         };
-        // kept as the text it was written as: what a bracketed condition
-        // names is resolved off the syntax, beside the import
-        let condition = model.create(ElementKind::Expression);
-        model.add_owned(membership, condition);
-        represent_textually(model, condition, written.text().to_string().trim());
+        let condition = value_expression(model, membership, &written, built);
         model.set(membership, "condition", Value::Ref(condition));
     }
     named
@@ -1925,20 +1931,12 @@ fn reify_guard(model: &mut Model, node: &SyntaxNode, transition: ElementId, buil
         ),
         None => return,
     };
-    let guard = model.create(ElementKind::Expression);
-    model.add_owned(transition, guard);
+    // `GuardExpressionMember : TransitionFeatureMembership = 'if' { kind =
+    // 'guard' } ownedRelatedElement += OwnedExpression` (SysML
+    // 8.2.2.17.8): the guard is the expression
+    let text = text.strip_prefix("if").unwrap_or(&text).trim();
+    let guard = expression_of(model, transition, asked, text, built);
     model.set(transition, "guardExpression", Value::RefList(vec![guard]));
-
-    let written = model.create(ElementKind::TextualRepresentation);
-    model.add_owned(guard, written);
-    model.set(written, "language", Value::String("sysml".to_string()));
-    model.set(
-        written,
-        "body",
-        Value::String(text.strip_prefix("if").unwrap_or(&text).trim().to_string()),
-    );
-    model.set(written, "representedElement", Value::Ref(guard));
-    builds_what_it_says(model, guard, asked, built);
 }
 
 /// Keep what an `if` or a loop asks, as the text the author wrote it as.
@@ -2029,30 +2027,34 @@ fn keep_condition(
     written: Option<SyntaxNode>,
     built: &mut Built,
 ) {
-    let condition = model.create(ElementKind::Expression);
-    model.add_owned(id, condition);
+    let condition = expression_of(model, id, written, asked, built);
     // `ExpressionParameterMember : ParameterMembership` -- what the
     // node asks is handed to it as a parameter, not held as a result.
     // A `ResultExpressionMembership` is owned by a function or an
     // expression, which a loop node is neither, and
     // `validateResultExpressionMembershipOwningType` says so.
     model.set(condition, "direction", Value::EnumLit("in"));
-    represent_textually(model, condition, asked);
-    builds_what_it_says(model, condition, written, built);
 }
 
-/// Build what an expression kept as text says as the expression it results
-/// in, where it is written as one.
-fn builds_what_it_says(
+/// The expression something is written with, under what owns it, or an
+/// expression of nothing but its text where none could be read.
+fn expression_of(
     model: &mut Model,
-    expression: ElementId,
+    owner: ElementId,
     written: Option<SyntaxNode>,
+    text: &str,
     built: &mut Built,
-) {
-    if let Some(written) = written {
-        let result = value_expression(model, expression, &written, built);
-        model.set_member_role(result, Role::Result);
+) -> ElementId {
+    // `if x , y { ... }` is no condition: the parser says so, and what it
+    // pieced together is not the first piece
+    let whole = written.filter(|it| it.text().to_string().trim() == text);
+    if let Some(written) = whole {
+        return value_expression(model, owner, &written, built);
     }
+    let expression = model.create(ElementKind::Expression);
+    model.add_owned(owner, expression);
+    represent_textually(model, expression, text);
+    expression
 }
 
 /// Declare the variable a `for` loop iterates with.
@@ -3591,11 +3593,16 @@ mod tests {
         };
         let members = model.owned(roots[0]);
         // the two branches are one parameter each, whatever they hold; the
-        // condition holds its text and the expression it is built into
+        // condition is the expression it is written as
         let branch = ElementKind::ActionUsage;
         assert_eq!(
             shape(members[1]),
-            [(ElementKind::Expression, 2), (branch, 2), (branch, 1),]
+            [
+                // two arguments, the result, and the text
+                (ElementKind::OperatorExpression, 4),
+                (branch, 2),
+                (branch, 1),
+            ]
         );
         // and a bare loop is handed an empty parameter beside its body
         assert_eq!(
@@ -3649,17 +3656,17 @@ mod tests {
             [
                 (
                     while_loop,
-                    vec![ElementKind::Expression, ElementKind::ActionUsage]
+                    vec![ElementKind::OperatorExpression, ElementKind::ActionUsage]
                 ),
                 (
                     while_loop,
-                    vec![ElementKind::Expression, ElementKind::ActionUsage]
+                    vec![ElementKind::OperatorExpression, ElementKind::ActionUsage]
                 ),
                 (
                     for_loop,
                     vec![
                         ElementKind::ReferenceUsage,
-                        ElementKind::Expression,
+                        ElementKind::OperatorExpression,
                         ElementKind::ActionUsage
                     ]
                 ),
@@ -3667,7 +3674,7 @@ mod tests {
                     for_loop,
                     vec![
                         ElementKind::ReferenceUsage,
-                        ElementKind::Expression,
+                        ElementKind::OperatorExpression,
                         ElementKind::ActionUsage
                     ]
                 ),
@@ -3682,7 +3689,10 @@ mod tests {
                 .filter(|&&it| model.kind(it) == ElementKind::IfActionUsage)
                 .map(|&it| model.owned(it).iter().map(|&c| model.kind(c)).collect())
                 .collect::<Vec<Vec<ElementKind>>>(),
-            [vec![ElementKind::Expression, ElementKind::ActionUsage]]
+            [vec![
+                ElementKind::OperatorExpression,
+                ElementKind::ActionUsage
+            ]]
         );
     }
 
@@ -3855,12 +3865,8 @@ mod tests {
             let condition = model
                 .owned(of)
                 .iter()
-                .find(|&&it| model.kind(it) == ElementKind::Expression)?;
-            let written = model.owned(*condition)[0];
-            model
-                .maybe(written, "body")
-                .and_then(Value::as_str)
-                .map(str::to_string)
+                .find(|&&it| an_expression(&model, it))?;
+            crate::expression_text(&model, *condition)
         };
         let loops: Vec<ElementId> = model
             .owned(roots[0])
@@ -3882,7 +3888,7 @@ mod tests {
             [
                 (ElementKind::ReferenceUsage, None),
                 (ElementKind::ActionUsage, Some("charging")),
-                (ElementKind::Expression, None),
+                (ElementKind::OperatorExpression, None),
             ]
         );
         assert_eq!(asked(loops[0]).as_deref(), Some("c >= 100"));
@@ -3897,9 +3903,9 @@ mod tests {
                 .map(|&it| model.kind(it))
                 .collect::<Vec<_>>(),
             [
-                ElementKind::Expression,
+                ElementKind::OperatorExpression,
                 ElementKind::ActionUsage,
-                ElementKind::Expression,
+                ElementKind::FeatureReferenceExpression,
             ]
         );
     }
@@ -4050,12 +4056,10 @@ mod tests {
             "calc def Momentum {\n\tin mass : Real;\n\tin speed : Real;\n\tmass * speed\n}\n",
         ));
         let result = *model.owned(roots[0]).last().unwrap();
-        assert_eq!(model.kind(result), ElementKind::Expression);
+        assert_eq!(model.kind(result), ElementKind::OperatorExpression);
         assert_eq!(model.member_role(result), Some(Role::Result));
-        let written = model.owned(result)[0];
-        assert_eq!(model.kind(written), ElementKind::TextualRepresentation);
         assert_eq!(
-            model.maybe(written, "body").and_then(Value::as_str),
+            crate::result_expression_text(&model, roots[0]).as_deref(),
             Some("mass * speed")
         );
 
@@ -4066,7 +4070,7 @@ mod tests {
         assert!(model
             .owned(roots[0])
             .iter()
-            .all(|&child| model.kind(child) != ElementKind::Expression));
+            .all(|&child| !an_expression(&model, child)));
     }
 
     #[test]
@@ -4312,18 +4316,12 @@ mod tests {
             .owned(transition)
             .iter()
             .copied()
-            .find(|&id| model.kind(id) == ElementKind::Expression)
+            .find(|&id| an_expression(&model, id))
             .expect("the guard is kept");
-
-        let written = model.owned(guard)[0];
-        assert_eq!(model.kind(written), ElementKind::TextualRepresentation);
+        assert_eq!(model.kind(guard), ElementKind::OperatorExpression);
         assert_eq!(
-            model.maybe(written, "body").and_then(Value::as_str),
+            crate::expression_text(&model, guard).as_deref(),
             Some("1 == 1")
-        );
-        assert_eq!(
-            model.get(written, "language").and_then(Value::as_str),
-            Some("sysml")
         );
     }
 
@@ -4483,9 +4481,8 @@ mod tests {
             Some("go")
         );
         let guard = reference_list(&model, transition, "guardExpression")[0];
-        let written = model.owned(guard)[0];
         assert_eq!(
-            model.maybe(written, "body").and_then(Value::as_str),
+            crate::expression_text(&model, guard).as_deref(),
             Some("ready")
         );
         let effect = reference_list(&model, transition, "effectAction")[0];
@@ -4646,12 +4643,11 @@ mod tests {
         let asked = model
             .owned(loop_node)
             .iter()
-            .find(|&&id| model.kind(id) == ElementKind::Expression)
+            .find(|&&id| an_expression(&model, id))
             .copied()
             .expect("the loop says what it iterates over");
-        let written = model.owned(asked)[0];
         assert_eq!(
-            model.maybe(written, "body").and_then(Value::as_str),
+            crate::expression_text(&model, asked).as_deref(),
             Some("1..3")
         );
     }
@@ -4670,12 +4666,11 @@ mod tests {
         let asked = model
             .owned(branch)
             .iter()
-            .find(|&&id| model.kind(id) == ElementKind::Expression)
+            .find(|&&id| an_expression(&model, id))
             .copied()
             .expect("the branch says what it asks");
-        let written = model.owned(asked)[0];
         assert_eq!(
-            model.maybe(written, "body").and_then(Value::as_str),
+            crate::expression_text(&model, asked).as_deref(),
             Some("x , y")
         );
     }
@@ -4704,18 +4699,15 @@ mod tests {
                 .owned(id)
                 .iter()
                 .copied()
-                .find(|&c| model.kind(c) == ElementKind::Expression)
+                .find(|&c| an_expression(&model, c))
                 .expect("the branch says what it asks");
-            model
-                .maybe(model.owned(asked)[0], "body")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
+            crate::expression_text(&model, asked)
         };
         let first = model.owned(roots[0])[0];
         assert_eq!(
             kinds(first),
             [
-                ElementKind::Expression,
+                ElementKind::FeatureReferenceExpression,
                 ElementKind::ActionUsage,
                 ElementKind::IfActionUsage
             ]
@@ -4729,7 +4721,7 @@ mod tests {
         assert_eq!(
             kinds(otherwise),
             [
-                ElementKind::Expression,
+                ElementKind::FeatureReferenceExpression,
                 ElementKind::ActionUsage,
                 ElementKind::ActionUsage
             ]
@@ -4756,11 +4748,8 @@ mod tests {
                 .owned(branch)
                 .iter()
                 .copied()
-                .find(|&it| model.kind(it) == ElementKind::Expression)
-                .map(|it| model.owned(it)[0])
-                .and_then(|it| model.maybe(it, "body"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
+                .find(|&it| an_expression(&model, it))
+                .and_then(|it| crate::expression_text(&model, it));
             (
                 model.kind(branch),
                 model.name(branch).map(str::to_owned),
@@ -4943,12 +4932,11 @@ mod tests {
         let asked = model
             .owned(repeats)
             .iter()
-            .find(|&&id| model.kind(id) == ElementKind::Expression)
+            .find(|&&id| an_expression(&model, id))
             .copied()
             .expect("the loop says what ends it");
-        let written = model.owned(asked)[0];
         assert_eq!(
-            model.maybe(written, "body").and_then(Value::as_str),
+            crate::expression_text(&model, asked).as_deref(),
             Some("done")
         );
     }
@@ -5125,6 +5113,13 @@ mod tests {
 
     use super::*;
 
+    /// Whether an element is an expression and nothing a usage is: a
+    /// `RequirementUsage` is one too.
+    fn an_expression(model: &Model, id: ElementId) -> bool {
+        let kind = model.kind(id);
+        kind.is_a(ElementKind::Expression) && !kind.is_a(ElementKind::Usage)
+    }
+
     #[test]
     fn builds_a_small_model() {
         let text = "package VehicleModel {\n  import ScalarValues::*;\n  doc /* The vehicle model. */\n  abstract part def Vehicle {\n    attribute mass : Real = 1200.0;\n    part wheels : Wheel[4];\n  }\n  part myCar : Vehicle;\n}\n";
@@ -5240,7 +5235,7 @@ mod tests {
         assert_eq!(
             owned(members[0]),
             [
-                (ElementKind::Expression, None),
+                (ElementKind::FeatureReferenceExpression, None),
                 (ElementKind::ActionUsage, Some("t".to_owned())),
                 (ElementKind::ActionUsage, Some("e".to_owned())),
             ]
@@ -5248,9 +5243,9 @@ mod tests {
         assert_eq!(
             owned(members[1]),
             [
-                (ElementKind::Expression, None),
+                (ElementKind::FeatureReferenceExpression, None),
                 (ElementKind::ActionUsage, Some("b".to_owned())),
-                (ElementKind::Expression, None),
+                (ElementKind::FeatureReferenceExpression, None),
             ]
         );
 

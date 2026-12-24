@@ -775,84 +775,17 @@ impl Workspace {
             .find_map(|at| self.elem_file.get(&at).copied())
             .unwrap_or_default()
     }
-    /// Look up the names a bracketed import filter is written with: the
-    /// metadata each `@` asks about, and any other name in the condition.
+    /// Look up the names a bracketed import filter is written with. The
+    /// type an `@` or an `as` in it names, and what a chain from one
+    /// reaches, are looked up with the expression it is built into.
     pub(crate) fn resolve_filter_names(
         &mut self,
         import: ElementId,
         filter: &SyntaxNode,
         stats: &mut ResolveStats,
     ) {
-        let file = self.file_of(import);
-        // `[@Safety]` writes the metadata it asks about, and `[(as T).x]`
-        // the type it casts to, under the operator
-        let asked_about = |it: &SyntaxNode| {
-            it.ancestors()
-                .skip(1)
-                .find(|up| up.kind() != SyntaxKind::TYPE_REF)
-                .is_some_and(|up| up.kind() == SyntaxKind::UNARY_EXPR)
-        };
-        for asked in filter
-            .descendants()
-            .filter(|it| it.kind() == SyntaxKind::QUALIFIED_NAME && asked_about(it))
-        {
-            let segments = name_segments(&asked);
-            match self.resolve_from(import, &segments) {
-                Some(target) => {
-                    stats.resolved += 1;
-                    let at = segment_ranges(&asked);
-                    let range = asked.text_range();
-                    self.record(import, file, range, last_name_range(&asked), &at, target);
-                }
-                None => self.record_miss(file, asked.text_range(), &segments, stats),
-            }
-        }
         for condition in filter.children() {
             self.resolve_expression(import, &condition, stats);
-        }
-        // `[(as T).level > 1]` reads `level` off what the member is cast
-        // to: a bracketed condition is built into no expression, so the
-        // chain is followed here, from the type the cast names
-        let cast_to = |chain: &SyntaxNode| {
-            let cast = chain
-                .children()
-                .next()
-                .filter(|it| it.kind() == SyntaxKind::PAREN_EXPR)?
-                .children()
-                .next()
-                .filter(|it| it.kind() == SyntaxKind::UNARY_EXPR)?;
-            let ty = cast
-                .descendants()
-                .find(|it| it.kind() == SyntaxKind::QUALIFIED_NAME)?;
-            let member = chain
-                .children_with_tokens()
-                .filter_map(|it| it.into_token())
-                .filter(|it| matches!(it.kind(), SyntaxKind::IDENT | SyntaxKind::UNRESTRICTED_NAME))
-                .last()?;
-            Some((ty, member))
-        };
-        let casts: Vec<_> = filter
-            .descendants()
-            .filter(|it| it.kind() == SyntaxKind::PATH_EXPR)
-            .filter_map(|chain| cast_to(&chain))
-            .collect();
-        // where the type does not resolve, that is reported above
-        let resolved: Vec<_> = casts
-            .into_iter()
-            .filter_map(|(ty, member)| {
-                Some((self.resolve_from(import, &name_segments(&ty))?, member))
-            })
-            .collect();
-        for (ty, member) in resolved {
-            let name = sysml_syntax::unquote(member.text());
-            let range = member.text_range();
-            match self.lookup(ty, &name, Reach::all(Access::External)) {
-                Some(target) => {
-                    stats.resolved += 1;
-                    self.record(import, file, range, range, &[range], target);
-                }
-                None => self.record_miss(file, range, &[name], stats),
-            }
         }
     }
     /// What `xs->f(...)` invokes, looked up where the expression is
@@ -905,10 +838,9 @@ impl Workspace {
                     .is_some_and(|parent| parent.kind() == SyntaxKind::BODY_EXPR)
             })
             .any(|member| {
-                self.files[file]
-                    .elements
-                    .iter()
-                    .any(|it| self.source.get(it) == Some(&member))
+                self.files[file].elements.iter().any(|it| {
+                    self.source.get(it) == Some(&member) || self.statements.get(it) == Some(&member)
+                })
             })
     }
     /// The element a body expression around `chain`, within `expr`,

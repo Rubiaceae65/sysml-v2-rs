@@ -207,6 +207,15 @@ impl Workspace {
             .cloned()
             .collect();
         for &id in ids {
+            // `mass * speed` ending a calculation body, or the body of
+            // `require constraint { ... }`: an expression standing on
+            // its own, whose names are as much references as a typing's
+            if let Some(statement) = self.statements.get(&id).cloned() {
+                if let Some(written) = statement.children().next() {
+                    self.resolve_expression(id, &written, &mut stats);
+                }
+                continue;
+            }
             let Some(node) = self.source.get(&id).cloned() else {
                 continue;
             };
@@ -340,15 +349,6 @@ impl Workspace {
             // would find an alias that names nothing.
             if node.kind() == SyntaxKind::ALIAS {
                 self.record_alias(id, &node, &mut stats);
-                continue;
-            }
-            // `mass * speed` ending a calculation body, or the body of
-            // `require constraint { ... }`: an expression standing on
-            // its own, whose names are as much references as a typing's
-            if node.kind() == SyntaxKind::EXPR_STMT {
-                if let Some(written) = node.children().next() {
-                    self.resolve_expression(id, &written, &mut stats);
-                }
                 continue;
             }
             // `subset g.g subsets b.f.a;` writes as a statement of its

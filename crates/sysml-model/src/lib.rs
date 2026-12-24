@@ -346,7 +346,17 @@ pub fn redefined(model: &Model, usage: ElementId) -> Option<ElementId> {
 
 /// The written text of an expression element, off the textual
 /// representation the builder keeps for what it does not evaluate.
+///
+/// A literal is written as what it is, and keeps none.
 pub fn expression_text(model: &Model, expression: ElementId) -> Option<String> {
+    match model.maybe(expression, "value") {
+        Some(Value::Bool(value)) => return Some(value.to_string()),
+        Some(Value::Int(value)) => return Some(value.to_string()),
+        Some(Value::Real(value)) => return Some(format!("{value:?}")),
+        Some(Value::Digits(value)) => return Some(value.clone()),
+        Some(Value::String(value)) => return Some(format!("{value:?}")),
+        _ => {}
+    }
     model.owned(expression).iter().find_map(|&written| {
         (model.kind(written) == ElementKind::TextualRepresentation)
             .then(|| model.maybe(written, "body"))
@@ -361,7 +371,7 @@ pub fn expression_text(model: &Model, expression: ElementId) -> Option<String> {
 pub fn result_expression_text(model: &Model, element: ElementId) -> Option<String> {
     let mut text = None;
     for &child in model.owned(element) {
-        if model.kind(child) == ElementKind::Expression
+        if model.kind(child).is_a(ElementKind::Expression)
             && model.member_role(child) == Some(Role::Result)
         {
             if let Some(written) = expression_text(model, child) {

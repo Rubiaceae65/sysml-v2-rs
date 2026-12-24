@@ -533,4 +533,50 @@ mod tests {
             [integer("7"), integer("9223372036854775808"), integer("1")]
         );
     }
+
+    /// An expression stands where the grammar has one, itself: a guard, a
+    /// condition, the result of a calculation and a filter are owned
+    /// through the membership of each, with nothing around them, and a body
+    /// in braces is a reference to the expression it holds.
+    #[test]
+    fn an_expression_is_owned_as_the_grammar_has_it() {
+        let (model, extras) = read(
+            "package P { attribute def T; calc def F { in x; x + 1 } constraint def G { true }\
+             \tstate def S { state a; state b; transition first a if 1 < 2 then b; }\
+             \taction def A { if 1 == 2 { } while false { } }\
+             \tattribute xs; attribute ys = xs.?{ in y; y > 0 }; filter 1 > 2; }",
+        );
+        let all = stated(&model, &extras);
+        let by = |it: &Stated| {
+            let found = all.iter().find(|one| Stated::Element(one.subject) == *it);
+            found.unwrap()
+        };
+        // whatever is an expression and nothing narrower is one of a body
+        let plain = all.iter().filter(|it| it.kind == ElementKind::Expression);
+        assert_eq!(plain.count(), 1);
+        let held = |membership: ElementKind| -> Vec<&str> {
+            let of = all.iter().filter(|it| it.kind == membership);
+            let related = of.flat_map(|it| feature(it, "ownedRelatedElement"));
+            related.map(|it| by(it).kind.name()).collect()
+        };
+        assert_eq!(
+            held(ElementKind::ResultExpressionMembership),
+            ["OperatorExpression", "LiteralBoolean", "OperatorExpression"]
+        );
+        assert_eq!(
+            held(ElementKind::TransitionFeatureMembership),
+            ["OperatorExpression"]
+        );
+        assert_eq!(
+            held(ElementKind::ElementFilterMembership),
+            ["OperatorExpression"]
+        );
+        let reference = all.iter().find(|it| {
+            it.kind == ElementKind::FeatureReferenceExpression
+                && feature(it, "ownedRelationship")
+                    .iter()
+                    .any(|it| by(it).kind == ElementKind::FeatureMembership)
+        });
+        assert!(reference.is_some());
+    }
 }

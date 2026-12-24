@@ -10,6 +10,17 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### An expression stands where the grammar has one, itself
+
+`sysmlv2-model`, `sysmlv2-semantics`
+
+A transition's guard, the condition of an `if` or a loop, the result of a
+calculation and a bracketed filter were each an `Expression` of nothing in
+particular around the one written, and the filter was its text alone. The
+membership each is owned through owns the expression written. A body in
+braces, `{ in x; x > 0 }`, is a `FeatureReferenceExpression` that refers to
+the `Expression` it holds (KerML 8.2.5.8.3).
+
 ### A number is held as it is written
 
 `sysmlv2-model`, `sysmlv2-interchange`, `sysmlv2-semantics`,
