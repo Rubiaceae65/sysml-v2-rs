@@ -10,6 +10,17 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### What a model states, without what follows from it
+
+`sysmlv2-model`, `sysmlv2-interchange`
+
+`ElementKind::stored_features` reads off the table which features a model
+has to hold: those that are neither derived, nor the identity, nor
+redefined by another the element has, nor the way back along one that is
+kept in order. 94 are left of 428. `sysml_interchange::stated` gives a
+model as those, the memberships as elements, a value left out where it is
+the metamodel's default. It is the JSON writer asked for fewer properties.
+
 ### The table of features holds everything the metamodel says of one
 
 `sysmlv2-model`

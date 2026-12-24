@@ -47,6 +47,10 @@
 //! Remaining simplification: derived properties beyond the ones named here
 //! and those `Writing::derived` computes are emitted at their defaults.
 
+mod stated;
+
+pub use stated::{place, stated, Owned, Place, Stated, StatedElement, Subject};
+
 use std::collections::HashMap;
 
 use serde_json::{json, Map, Value as Json};
@@ -905,6 +909,21 @@ fn only_a_relationship(kind: ElementKind) -> bool {
         && !kind.is_a(ElementKind::Dependency)
 }
 
+/// The relationships an element owns, in order: those it holds as
+/// elements, and the memberships its members are owned through.
+fn relationships_of(model: &Model, id: ElementId) -> Vec<Subject> {
+    let owned = model.owned(id).iter().copied();
+    owned
+        .filter_map(|child| {
+            if bridged(model, child) {
+                Some(Subject::MembershipOf(child))
+            } else {
+                only_a_relationship(model.kind(child)).then_some(Subject::Element(child))
+            }
+        })
+        .collect()
+}
+
 /// What a relationship owns and relates in one: the ends it holds itself,
 /// rather than everything under it.
 ///
@@ -1670,17 +1689,11 @@ impl Writing<'_> {
             // ordinary element, a relationship is owned as itself, and
             // what a relationship owns appears only as related elements
             "ownedRelationship" => Some(Json::Array(
-                self.model
-                    .owned(id)
+                relationships_of(self.model, id)
                     .iter()
-                    .filter_map(|&child| {
-                        if bridged(self.model, child) {
-                            Some(self.membership(child))
-                        } else if only_a_relationship(self.model.kind(child)) {
-                            Some(self.reference(&child))
-                        } else {
-                            None
-                        }
+                    .map(|it| match it {
+                        Subject::MembershipOf(member) => self.membership(*member),
+                        Subject::Element(relationship) => self.reference(relationship),
                     })
                     .collect(),
             )),
