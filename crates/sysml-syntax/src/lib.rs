@@ -474,7 +474,8 @@ mod name_tests {
         assert_eq!(unquote("'a\\\\b'"), "a\\b");
         assert_eq!(unquote("'tab\\there'"), "tab\there");
         assert_eq!(unquote("'\\b\\f\\n\\r'"), "\u{8}\u{c}\n\r");
-        // an escape the language does not define stands for its character
+        // an escape the language does not define is an error where the text
+        // is parsed; asked for by itself it stands for its character
         assert_eq!(unquote("'\\q'"), "q");
         // text that is not a name token comes back as it was
         assert_eq!(unquote("'unterminated"), "'unterminated");

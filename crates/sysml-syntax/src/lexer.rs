@@ -282,10 +282,44 @@ pub fn lex_dialect(text: &str, dialect: crate::Dialect) -> (Vec<Token>, Vec<Diag
                 SyntaxKind::ERROR_TOKEN
             }
         };
+        if matches!(kind, SyntaxKind::STRING | SyntaxKind::UNRESTRICTED_NAME) {
+            undefined_escapes(text, &range, &mut diagnostics);
+        }
         tokens.push(Token { kind, range });
     }
 
     (tokens, diagnostics)
+}
+
+/// The escapes of the name or the text at `range` that KerML does not define.
+///
+/// "Table 4 shows the meaning of the allowed escape sequences" (KerML
+/// 8.2.2.3, note 2, and 8.2.2.5 for a string), and a backslash stands in
+/// either only as the beginning of one: `NAME_CHARACTER = any printable
+/// character other than backslash or single_quote`. Read as the character
+/// after it, `"a\.b"` was the text `a.b` without a word.
+fn undefined_escapes(text: &str, range: &std::ops::Range<usize>, out: &mut Vec<Diagnostic>) {
+    let mut chars = text[range.clone()].char_indices();
+    while let Some((at, ch)) = chars.next() {
+        if ch != '\\' {
+            continue;
+        }
+        // taken with its backslash: the second of `\\\\` begins nothing
+        let Some((next, escaped)) = chars.next() else {
+            break;
+        };
+        if !matches!(escaped, '\'' | '"' | 'b' | 'f' | 't' | 'n' | '\\') {
+            let written = range.start + at..range.start + next + escaped.len_utf8();
+            let shown = escaped.escape_debug();
+            out.push(Diagnostic::new(
+                &written,
+                format!(
+                    "`\\{shown}` is no escape of KerML: a backslash in a name in quotes or in a text begins \
+                     one of `\\'`, `\\\"`, `\\b`, `\\f`, `\\t`, `\\n` and `\\\\`; write `\\\\` for a backslash itself"
+                ),
+            ));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -407,5 +441,30 @@ mod tests {
         assert!(diags.is_empty());
         let rebuilt: String = tokens.iter().map(|t| &text[t.range.clone()]).collect();
         assert_eq!(rebuilt, text);
+    }
+
+    /// Every character that can be typed after a backslash, in a name and
+    /// in a string: an error at the two characters unless Table 4 has it.
+    #[test]
+    fn an_escape_the_language_does_not_define_is_an_error_where_it_stands() {
+        for escaped in (' '..='~').chain(['é']) {
+            let defined = matches!(escaped, '\'' | '"' | 'b' | 'f' | 't' | 'n' | '\\');
+            for quote in ['\'', '"'] {
+                let text = format!("x {quote}a\\{escaped}b{quote}");
+                let (tokens, diagnostics) = lex(&text);
+                assert_eq!(tokens.len(), 3, "{text}");
+                let found: Vec<(usize, usize)> = diagnostics
+                    .iter()
+                    .map(|it| (it.range.start().into(), it.range.end().into()))
+                    .collect();
+                match defined {
+                    true => assert_eq!(found, [], "{text}"),
+                    false => assert_eq!(found, [(4, 5 + escaped.len_utf8())], "{text}"),
+                }
+            }
+        }
+        // the second of two backslashes begins nothing
+        assert!(lex("'a\\\\.b'").1.is_empty());
+        assert_eq!(lex("\"\\q\\.\"").1.len(), 2);
     }
 }

@@ -43,6 +43,14 @@ there that resolves to nothing went unreported.
 alone. Either end may be a chain, which the relationship owns (KerML
 8.2.4.3.6), as a disjoining already had it.
 
+### An escape the language does not define is an error
+
+`sysmlv2-syntax`
+
+`"a\.b"` was the text `a.b` without a word. An escape in a name in quotes
+or in a string is one of the seven of KerML 8.2.2.3, Table 4, and any
+other is an error at its two characters. `\r` is none of them.
+
 ### A named `if` is the branch it declares
 
 `sysmlv2-model`
