@@ -24,6 +24,9 @@ pub struct Built {
     /// and a subject is a kind of parameter, so what an expression is
     /// cannot be told from the metaclass afterwards.
     pub expressions: Vec<ElementId>,
+    /// The features that name a type in an expression by being typed by
+    /// it, each with the name: the `T` of `x istype T`.
+    pub types_named: Vec<(ElementId, SyntaxNode)>,
     /// The expressions that are a statement of their own, each with the
     /// statement: `mass * speed` ending a calculation body. What names it
     /// writes nothing around it says.
@@ -49,6 +52,7 @@ pub fn build_into(model: &mut Model, parse: &Parse) -> Built {
         source: Vec::new(),
         expressions: Vec::new(),
         statements: Vec::new(),
+        types_named: Vec::new(),
         dialect: parse.dialect(),
     };
     for child in parse.syntax().children() {
@@ -1176,10 +1180,21 @@ fn value_expression(
                     }
                     match at < handed {
                         true => hands_over(model, expression, named, &operand, Some("in"), built),
+                        // `TypeReference : Feature = ownedRelationship +=
+                        // ReferenceTyping`: the type is named by typing a
+                        // feature with it, which is a parameter of a test
+                        // and what a cast comes to (KerML 8.2.5.8.1)
                         false => {
-                            let reference = model.create(ElementKind::Membership);
-                            model.add_owned(expression, reference);
-                            built.source.push((reference, operand));
+                            let reference = match casts(written) {
+                                true => results_in(model, expression),
+                                false => {
+                                    let asked = model.create(ElementKind::Feature);
+                                    model.add_owned(expression, asked);
+                                    model.set(asked, "direction", Value::EnumLit("in"));
+                                    asked
+                                }
+                            };
+                            built.types_named.push((reference, operand));
                             built.expressions.push(reference);
                         }
                     }
@@ -1187,7 +1202,9 @@ fn value_expression(
                 if !indices.is_empty() {
                     hands_over_sequence(model, expression, written, &indices, built);
                 }
-                results_in(model, expression);
+                if !casts(written) {
+                    results_in(model, expression);
+                }
                 // `(that as SpatialItem).localClock` chains to a name,
                 // and the name is read from what the expression in
                 // front of the dot comes to
@@ -1469,6 +1486,18 @@ fn hands_over(
     model.set(value, "featureWithValue", Value::Ref(parameter));
     let inner = value_expression(model, value, operand, built);
     model.set(value, "value", Value::Ref(inner));
+}
+
+/// Whether an expression is a cast, `x as T` or `x meta T`: what it comes
+/// to is the type it names.
+fn casts(written: &SyntaxNode) -> bool {
+    matches!(
+        written.kind(),
+        SyntaxKind::BINARY_EXPR | SyntaxKind::UNARY_EXPR
+    ) && written
+        .children_with_tokens()
+        .filter_map(sysml_syntax::SyntaxElement::into_token)
+        .any(|token| matches!(token.text(), "as" | "meta"))
 }
 
 /// Whether an operator asks about the element its operand names, rather

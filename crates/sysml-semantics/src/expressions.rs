@@ -43,18 +43,21 @@ impl Workspace {
             .clone()
             .into_iter()
             .filter(|elem| asked.contains(elem))
-            .filter_map(|elem| Some((elem, self.source.get(&elem)?.clone())))
+            .filter_map(|elem| {
+                let written = self.source.get(&elem);
+                let written = written.or_else(|| self.types_named.get(&elem))?;
+                Some((elem, written.clone()))
+            })
             .collect();
         for (elem, node) in expressions {
-            // `x istype T` names the type it asks about through a
-            // membership of its own, beside the one naming the function
             if self.model.kind(elem) == ElementKind::Membership {
-                match self.model.owner(elem).map(|it| self.model.kind(it)) {
-                    Some(ElementKind::FeatureChainExpression) => {
-                        self.chains_to(elem, &node, stats);
-                    }
-                    _ => self.names_what_it_asks_about(elem, &node, stats),
-                }
+                self.chains_to(elem, &node, stats);
+                continue;
+            }
+            // `x istype T` names the type it asks about by a feature
+            // typed by it
+            if self.model.kind(elem) == ElementKind::Feature {
+                self.names_what_it_asks_about(elem, &node, stats);
                 continue;
             }
             if self.model.kind(elem) == ElementKind::FeatureReferenceExpression {
@@ -254,12 +257,11 @@ impl Workspace {
     }
     /// The type a classification operator asks about.
     ///
-    /// `x istype T` hands over `x` and names `T`, and the name is held
-    /// on a membership of the expression's own beside the one naming
-    /// the function it invokes.
+    /// `x istype T` hands over `x` and names `T` by a feature typed by it,
+    /// and `x as T` by what it comes to.
     fn names_what_it_asks_about(
         &mut self,
-        membership: ElementId,
+        reference: ElementId,
         node: &SyntaxNode,
         stats: &mut ResolveStats,
     ) {
@@ -268,15 +270,15 @@ impl Workspace {
         // expression already looked up; `xs istype T` writes it as a type
         // reference, which nothing else reads
         let counted = matches!(node.kind(), SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR);
-        let found = self.resolve_operand(membership, &segments);
+        let found = self.resolve_operand(reference, &segments);
         if !counted {
             match found {
                 Some(target) => {
                     stats.resolved += 1;
-                    let file = self.file_of(membership);
+                    let file = self.file_of(reference);
                     let at = operand_ranges(node);
                     self.record(
-                        membership,
+                        reference,
                         file,
                         node.text_range(),
                         last_name_range(node),
@@ -286,7 +288,7 @@ impl Workspace {
                 }
                 // `xs istype Nope` asks about nothing
                 None => {
-                    let file = self.file_of(membership);
+                    let file = self.file_of(reference);
                     self.record_miss(file, node.text_range(), &segments, stats);
                 }
             }
@@ -294,51 +296,10 @@ impl Workspace {
         let Some(target) = found else {
             return;
         };
-        self.try_set(membership, "memberElement", Value::Ref(target));
-        self.comes_to_what_it_casts_to(membership, target);
-    }
-    /// A cast comes to the type it casts to.
-    ///
-    /// `as` is "select instances of type (cast)", and `BaseFunctions::'as'`
-    /// returns `Anything`: the type is named beside the operator rather than
-    /// returned, so what the expression comes to is nowhere in the model
-    /// unless this puts it there. `(that as SpatialItem).localClock` reads
-    /// `localClock` on the strength of it.
-    fn comes_to_what_it_casts_to(&mut self, membership: ElementId, cast: ElementId) {
-        let casts = self
-            .model
-            .owner(membership)
-            .filter(|&it| {
-                matches!(
-                    self.model.maybe(it, "operator").and_then(Value::as_str),
-                    Some("as" | "meta")
-                )
-            })
-            .and_then(|expression| self.hands_back(expression));
-        let Some(result) = casts else {
-            return;
-        };
-        let (kind, from, to) = match self.model.kind(cast).is_a(ElementKind::Classifier) {
-            true => (ElementKind::FeatureTyping, "typedFeature", "type"),
-            false => (
-                ElementKind::Subsetting,
-                "subsettingFeature",
-                "subsettedFeature",
-            ),
-        };
-        self.reified(
-            result,
-            kind,
-            &[
-                (from, Value::Ref(result)),
-                (to, Value::Ref(cast)),
-                ("isImplied", Value::Bool(true)),
-            ],
-        );
-        self.model
-            .set(result, "isImpliedIncluded", Value::Bool(true));
-        // what it specializes was worked out before this was written
-        self.supertypes.remove(&result);
+        let typing = self.reify(reference, false, SyntaxKind::TYPING, target);
+        self.stands_at.insert(typing, node.text_range().start());
+        // what a cast comes to was worked out before this was written
+        self.supertypes.remove(&reference);
     }
     /// The feature a chain expression chains to.
     ///

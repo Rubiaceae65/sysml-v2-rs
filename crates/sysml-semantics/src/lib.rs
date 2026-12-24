@@ -470,6 +470,8 @@ pub struct Workspace {
     /// instead of making it again, while a declaration that really
     /// does write the same relationship twice still gets two.
     claimed: HashSet<ElementId>,
+    /// The features that name a type in an expression, each with the name.
+    types_named: HashMap<ElementId, SyntaxNode>,
     /// The expressions that are a statement of their own, each with it.
     statements: HashMap<ElementId, SyntaxNode>,
     /// Where in its file each relationship and end resolution stood up is
@@ -529,6 +531,7 @@ impl Clone for Workspace {
             claimed: HashSet::new(),
             stands_at: HashMap::new(),
             statements: HashMap::new(),
+            types_named: HashMap::new(),
             settled: self.settled.clone(),
             unresolved: self.unresolved.clone(),
             references: self.references.clone(),
@@ -583,6 +586,7 @@ impl Workspace {
             claimed: HashSet::new(),
             stands_at: HashMap::new(),
             statements: HashMap::new(),
+            types_named: HashMap::new(),
             settled: HashSet::new(),
             unresolved: Vec::new(),
             references: Vec::new(),
@@ -622,6 +626,11 @@ impl Workspace {
         for (id, node) in built.source {
             elements.push(id);
             self.source.insert(id, node);
+            self.elem_file.insert(id, file_idx);
+        }
+        for (id, node) in built.types_named {
+            elements.push(id);
+            self.types_named.insert(id, node);
             self.elem_file.insert(id, file_idx);
         }
         // the builder hands them back in no order at all
