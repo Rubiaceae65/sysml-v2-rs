@@ -3713,6 +3713,23 @@ pub enum EnumType {
     VisibilityKind,
 }
 
+impl EnumType {
+    /// Every enumeration, by name.
+    pub const ALL: &'static [EnumType] = &[EnumType::FeatureDirectionKind, EnumType::PortionKind, EnumType::RequirementConstraintKind, EnumType::StateSubactionKind, EnumType::TransitionFeatureKind, EnumType::TriggerKind, EnumType::VisibilityKind];
+    /// The names of its literals, in the order the metamodel has them.
+    pub fn literals(self) -> &'static [&'static str] {
+        match self {
+            EnumType::FeatureDirectionKind => &["in", "inout", "out"],
+            EnumType::PortionKind => &["timeslice", "snapshot"],
+            EnumType::RequirementConstraintKind => &["assumption", "requirement"],
+            EnumType::StateSubactionKind => &["entry", "do", "exit"],
+            EnumType::TransitionFeatureKind => &["trigger", "guard", "effect"],
+            EnumType::TriggerKind => &["when", "at", "after"],
+            EnumType::VisibilityKind => &["private", "protected", "public"],
+        }
+    }
+}
+
 /// FeatureDirectionKind enumerates the possible kinds of direction that a
 /// Feature may be given as a member of a Type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

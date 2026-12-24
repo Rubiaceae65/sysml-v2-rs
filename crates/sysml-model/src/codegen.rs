@@ -1207,6 +1207,36 @@ fn generate(
     writeln!(w, "}}").unwrap();
     writeln!(w).unwrap();
 
+    writeln!(w, "impl EnumType {{").unwrap();
+    writeln!(w, "    /// Every enumeration, by name.").unwrap();
+    let all: Vec<String> = enums.keys().map(|it| format!("EnumType::{it}")).collect();
+    writeln!(
+        w,
+        "    pub const ALL: &'static [EnumType] = &[{}];",
+        all.join(", ")
+    )
+    .unwrap();
+    writeln!(
+        w,
+        "    /// The names of its literals, in the order the metamodel has them."
+    )
+    .unwrap();
+    writeln!(w, "    pub fn literals(self) -> &'static [&'static str] {{").unwrap();
+    writeln!(w, "        match self {{").unwrap();
+    for (name, e) in enums {
+        let literals: Vec<String> = e.literals.iter().map(|(it, _)| format!("{it:?}")).collect();
+        writeln!(
+            w,
+            "            EnumType::{name} => &[{}],",
+            literals.join(", ")
+        )
+        .unwrap();
+    }
+    writeln!(w, "        }}").unwrap();
+    writeln!(w, "    }}").unwrap();
+    writeln!(w, "}}").unwrap();
+    writeln!(w).unwrap();
+
     // --- metamodel enums ---
     for (name, e) in enums {
         doc(w, 0, &e.says);
