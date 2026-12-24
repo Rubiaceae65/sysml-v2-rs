@@ -454,4 +454,58 @@ mod tests {
             ]
         );
     }
+
+    /// A name written where the standard has an element of any kind, a
+    /// function or the library's `self` says which element it names, in the
+    /// form the grammar gives each (KerML 8.2.5.8.1 and 8.2.5.8.3).
+    #[test]
+    fn a_name_that_leads_to_no_feature_says_what_it_leads_to() {
+        let mut ws = sysml_semantics::Workspace::new();
+        for (name, text) in [
+            ("Base.kerml", "standard library package Base { abstract classifier Anything { feature self : Anything; } }"),
+            ("ScalarFunctions.kerml", "library package Sums { function add { in x; in y; return z; } }"),
+            ("m.sysml", "package P { metadata def M { ref which; } part def D { attribute s = self; }\
+              \tmetadata M { which = D meta D; } attribute xs; attribute t = xs->reduce Sums::add; }"),
+        ] {
+            ws.add_file(name, text);
+        }
+        ws.resolve_all();
+        let model = ws.model().clone();
+        let all = stated(&model, &Extras::default());
+        let by = |it: Subject| all.iter().find(|one| one.subject == it).unwrap();
+        let name = |it: &Stated| match it {
+            Stated::Element(it) => feature(by(*it), "declaredName").to_vec(),
+            other => panic!("{other:?}"),
+        };
+        let owned = |it: &StatedElement, kind: ElementKind| {
+            let memberships = feature(it, "ownedRelationship").iter();
+            let mut all = memberships.filter_map(|it| match it {
+                Stated::Element(it) => Some(by(*it)),
+                _ => None,
+            });
+            all.find(|it| it.kind.is_a(kind)).cloned()
+        };
+        let text = |it: &str| vec![Stated::String(it.to_string())];
+        let of = |kind| all.iter().filter(move |it| it.kind == kind);
+        let access: Vec<_> = of(ElementKind::MetadataAccessExpression).collect();
+        assert_eq!(access.len(), 1);
+        let named = owned(access[0], ElementKind::Membership).unwrap();
+        assert_eq!(name(&feature(&named, "memberElement")[0]), text("D"));
+        let mut to_self = 0;
+        let mut functions = 0;
+        for reference in of(ElementKind::FeatureReferenceExpression) {
+            let first = owned(reference, ElementKind::Membership).unwrap();
+            if let [member] = feature(&first, "memberElement") {
+                to_self += usize::from(name(member) == text("self"));
+                continue;
+            }
+            let [Stated::Element(function)] = feature(&first, "ownedRelatedElement") else {
+                panic!("{first:?}");
+            };
+            let typing = owned(by(*function), ElementKind::FeatureTyping).unwrap();
+            assert_eq!(name(&feature(&typing, "type")[0]), text("add"));
+            functions += 1;
+        }
+        assert_eq!((to_self, functions), (1, 1));
+    }
 }

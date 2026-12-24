@@ -843,6 +843,19 @@ impl Workspace {
     /// Holding the answer and not the membership leaves the expression
     /// referring to something by a route the specification does not have.
     pub(crate) fn refers_to(&mut self, reference: ElementId, target: ElementId) {
+        // `attribute simpleUnitSelf : SimpleUnit = self;` -- `self` names
+        // the feature every occurrence has of itself, and it is looked up
+        // as the type it is written in because that is the scope it means.
+        // What it refers to is the feature: the library's.
+        let library = match self.model.kind(target).is_a(ElementKind::Feature) {
+            true => None,
+            false => match self.source.get(&reference).map(operand_segments).as_deref() {
+                Some([only]) if only == "self" => self.named_globally("Base::Anything::self"),
+                Some([only]) if only == "that" => self.named_globally("Base::things::that"),
+                _ => None,
+            },
+        };
+        let target = library.unwrap_or(target);
         self.try_set(reference, "referent", Value::Ref(target));
         // The builder stood the membership there ahead of the text the
         // expression was written as, since the standard takes the first
@@ -853,12 +866,6 @@ impl Workspace {
             .iter()
             .copied()
             .find(|&child| self.model.kind(child).is_a(ElementKind::Membership));
-        // `attribute simpleUnitSelf : SimpleUnit = self;` -- `self` names
-        // the feature every occurrence has of itself, and this model
-        // resolves it to the type it is written in because that is the
-        // scope it means. Which feature it stands for is not something
-        // this can say, so the membership is left relating nothing
-        // rather than relating a type where the standard has a feature.
         if let Some(membership) =
             standing.filter(|_| self.model.kind(target).is_a(ElementKind::Feature))
         {

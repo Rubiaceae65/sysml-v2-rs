@@ -61,6 +61,13 @@ impl Workspace {
                 self.refers_where_it_is_written(elem);
                 continue;
             }
+            // `P meta T` names the element `P` is, whatever it is
+            if self.model.kind(elem) == ElementKind::MetadataAccessExpression
+                && node.kind() != SyntaxKind::METADATA_ACCESS_EXPR
+            {
+                self.names_the_element(elem, &node);
+                continue;
+            }
             // `a#(1)` comes to one of the `a`s, whatever function the
             // `#` invokes -- and the argument it indexes is read before
             // the function is, since the rule holds where no library
@@ -168,8 +175,35 @@ impl Workspace {
             .get(&reference)
             .map(operand_segments)
             .unwrap_or_default();
-        if let Some(target) = self.resolve_operand(reference, &segments) {
-            self.refers_to(reference, target);
+        let Some(target) = self.resolve_operand(reference, &segments) else {
+            return;
+        };
+        // `xs->reduce '+'` hands over an expression typed by the function
+        // it names, which is the feature the reference refers to
+        let handed = self
+            .model
+            .owned(reference)
+            .iter()
+            .copied()
+            .find(|&child| self.model.kind(child) == ElementKind::Expression);
+        if let Some(handed) = handed {
+            self.reify(handed, false, SyntaxKind::TYPING, target);
+            self.try_set(reference, "referent", Value::Ref(handed));
+            return;
+        }
+        self.refers_to(reference, target);
+    }
+    /// The element a name in front of `meta` or `@@` is the name of.
+    fn names_the_element(&mut self, access: ElementId, node: &SyntaxNode) {
+        let Some(target) = self.resolve_operand(access, &operand_segments(node)) else {
+            return;
+        };
+        let owned = self.model.owned(access).iter().copied();
+        let named = owned
+            .into_iter()
+            .find(|&child| self.model.kind(child) == ElementKind::Membership);
+        if let Some(named) = named {
+            self.try_set(named, "memberElement", Value::Ref(target));
         }
     }
     /// What an index expression comes to.

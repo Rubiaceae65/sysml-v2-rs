@@ -1151,6 +1151,30 @@ fn value_expression(
                     _ => Vec::new(),
                 };
                 for (at, (named, operand)) in operands.into_iter().enumerate() {
+                    // `P meta T` and `P @@ T` ask about the element `P` is
+                    // and not about what a feature `P` has: the grammar has
+                    // a `MetadataReference` there, which any element will do
+                    // for (KerML 8.2.5.8.1)
+                    if at == 0
+                        && asks_of_an_element(written)
+                        && sysml_syntax::is_name_chain(&operand)
+                    {
+                        let value = argument(model, expression);
+                        let inner = names_an_element(model, value, &operand, built);
+                        model.set(value, "value", Value::Ref(inner));
+                        continue;
+                    }
+                    // `xs->reduce '+'` hands over the function itself
+                    if at > 0
+                        && written.kind() == SyntaxKind::ARROW_EXPR
+                        && operand.parent().as_ref() == Some(written)
+                        && sysml_syntax::is_name_chain(&operand)
+                    {
+                        let value = argument(model, expression);
+                        let inner = refers_to_a_function(model, value, &operand, built);
+                        model.set(value, "value", Value::Ref(inner));
+                        continue;
+                    }
                     match at < handed {
                         true => hands_over(model, expression, named, &operand, Some("in"), built),
                         false => {
@@ -1435,6 +1459,68 @@ fn hands_over(
     model.set(value, "featureWithValue", Value::Ref(parameter));
     let inner = value_expression(model, value, operand, built);
     model.set(value, "value", Value::Ref(inner));
+}
+
+/// Whether an operator asks about the element its operand names, rather
+/// than about the value of a feature: `meta` and `@@`.
+fn asks_of_an_element(written: &SyntaxNode) -> bool {
+    written.kind() == SyntaxKind::BINARY_EXPR
+        && written
+            .children_with_tokens()
+            .filter_map(sysml_syntax::SyntaxElement::into_token)
+            .any(|token| matches!(token.text(), "meta" | "@@"))
+}
+
+/// An argument of an invocation, with the value it is given yet to come.
+fn argument(model: &mut Model, expression: ElementId) -> ElementId {
+    let parameter = model.create(ElementKind::Feature);
+    model.add_owned(expression, parameter);
+    model.set(parameter, "direction", Value::EnumLit("in"));
+    let value = model.create(ElementKind::FeatureValue);
+    model.add_owned(parameter, value);
+    model.set(value, "featureWithValue", Value::Ref(parameter));
+    value
+}
+
+/// `MetadataReference : MetadataAccessExpression = ownedRelationship +=
+/// ElementReferenceMember`: a name for the element it is the name of,
+/// whatever that is. Name resolution fills in which.
+fn names_an_element(
+    model: &mut Model,
+    value: ElementId,
+    written: &SyntaxNode,
+    built: &mut Built,
+) -> ElementId {
+    let expression = model.create(ElementKind::MetadataAccessExpression);
+    model.add_owned(value, expression);
+    built.source.push((expression, written.clone()));
+    built.expressions.push(expression);
+    let named = model.create(ElementKind::Membership);
+    model.add_owned(expression, named);
+    results_in(model, expression);
+    represent_textually(model, expression, written.text().to_string().trim());
+    expression
+}
+
+/// `FunctionReferenceExpression : FeatureReferenceExpression =
+/// ownedRelationship += FunctionReferenceMember`, whose `FunctionReference
+/// : Expression = ownedRelationship += ReferenceTyping` is typed by the
+/// function the name names. Name resolution makes that typing.
+fn refers_to_a_function(
+    model: &mut Model,
+    value: ElementId,
+    written: &SyntaxNode,
+    built: &mut Built,
+) -> ElementId {
+    let expression = model.create(ElementKind::FeatureReferenceExpression);
+    model.add_owned(value, expression);
+    built.source.push((expression, written.clone()));
+    built.expressions.push(expression);
+    let function = model.create(ElementKind::Expression);
+    model.add_owned(expression, function);
+    results_in(model, expression);
+    represent_textually(model, expression, written.text().to_string().trim());
+    expression
 }
 
 /// Stand a `Membership` on a feature reference expression for what it will

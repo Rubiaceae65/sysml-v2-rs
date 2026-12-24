@@ -10,6 +10,17 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A name in an expression says what it names, feature or not
+
+`sysmlv2-model`, `sysmlv2-semantics`
+
+`P meta T` and `P @@ T` were given a `FeatureReferenceExpression` for `P`
+whose membership held nothing where `P` is no feature. It is the
+`MetadataReference : MetadataAccessExpression` of the grammar now, and
+names `P` whatever it is. `xs->reduce '+'` hands over a
+`FunctionReferenceExpression` typed by the function, and `self` refers to
+`Base::Anything::self`, `that` to `Base::things::that`.
+
 ### What an element owns stands in the order it is written
 
 `sysmlv2-model`, `sysmlv2-semantics`
