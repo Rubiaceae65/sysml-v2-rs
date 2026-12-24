@@ -321,6 +321,7 @@ fn compartment_of(model: &Model, member: ElementId) -> &'static str {
             Role::Variant => "variants",
             Role::Return | Role::Result => "result",
             Role::Render => "rendering",
+            Role::Parameter => "parameter",
         };
     }
     let kind = model.kind(member);

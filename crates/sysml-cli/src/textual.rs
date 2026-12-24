@@ -502,7 +502,7 @@ impl Writer<'_> {
             Some(Role::Frame) => "frame",
             Some(Role::Verify) => "verify",
             Some(Role::Render) => "render",
-            Some(Role::Result) | None => "",
+            Some(Role::Result | Role::Parameter) | None => "",
         };
         if !said.is_empty() {
             words.push(said.to_string());

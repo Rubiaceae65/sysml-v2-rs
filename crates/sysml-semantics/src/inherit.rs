@@ -202,8 +202,7 @@ impl Workspace {
                 // and what a cast comes to is typed by the type it names,
                 // whose name stands in the expression and not here
                 self.model.kind(owned).is_a(ElementKind::Specialization)
-                    && (self.model.flag(owned, "isImplied")
-                        || self.types_named.contains_key(&elem))
+                    && (self.model.flag(owned, "isImplied") || self.types_named.contains_key(&elem))
             })
             .filter_map(|owned| {
                 // a specialization of any kind: a cast is typed by what

@@ -538,7 +538,8 @@ const STORED_DERIVED: [&str; 18] = [
 /// subaction's and a requirement constraint's metaclass alone does not
 /// say which role it was: their `kind` does.
 fn folded_role(bridge: &Json) -> Option<Role> {
-    let roles: [(ElementKind, Role); 7] = [
+    let roles: [(ElementKind, Role); 8] = [
+        (ElementKind::ParameterMembership, Role::Parameter),
         (ElementKind::SubjectMembership, Role::Subject),
         (ElementKind::ActorMembership, Role::Actor),
         (ElementKind::StakeholderMembership, Role::Stakeholder),

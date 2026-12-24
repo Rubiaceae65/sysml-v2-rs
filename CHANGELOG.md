@@ -10,6 +10,24 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### What an action node is handed is a parameter of it
+
+`sysmlv2-model`, `sysmlv2-interchange`, `sysmlv2-diagram`
+
+The parameters the notation of an action node gives it -- the condition of
+an `if`, what a `send` sends, the body in braces, the empty one of a bare
+`loop` -- were owned through a `FeatureMembership`. Each has the role
+`Parameter` now and a `ParameterMembership`. What a `for` runs over is the
+value of such a parameter (`NodeParameterMember`) and not the parameter.
+
+### A type an expression names types a feature
+
+`sysmlv2-model`, `sysmlv2-semantics`
+
+`x istype T` held a `Membership` that named `T`. The grammar has a
+`TypeReference : Feature` typed by it there, a parameter of a test and what
+a cast, `x as T`, comes to (KerML 8.2.5.8.1).
+
 ### An expression stands where the grammar has one, itself
 
 `sysmlv2-model`, `sysmlv2-semantics`

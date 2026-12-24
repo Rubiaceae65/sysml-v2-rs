@@ -445,11 +445,11 @@ fn build_node(
         // own payload parameter.
         let occurrence = model.create(ElementKind::ReferenceUsage);
         model.add_owned(id, occurrence);
-        model.set(occurrence, "direction", Value::EnumLit("in"));
+        hand(model, occurrence);
         if has_token(node, ACCEPT_KW) {
             let accepted = model.create(ElementKind::ReferenceUsage);
             model.add_owned(id, accepted);
-            model.set(accepted, "direction", Value::EnumLit("in"));
+            hand(model, accepted);
             let trigger = model.create(ElementKind::AcceptActionUsage);
             model.add_owned(id, trigger);
             let payload = reify_accept_payload(model, node, trigger);
@@ -575,7 +575,7 @@ fn build_node(
             // only statement the parser nests in another.
             CONTROL_STMT if kind == ElementKind::IfActionUsage => {
                 if let Some(branch) = build_node(model, &child, Some(id), built) {
-                    model.set(branch, "direction", Value::EnumLit("in"));
+                    hand(model, branch);
                     model.set(branch, "isComposite", Value::Bool(false));
                 }
             }
@@ -634,7 +634,7 @@ fn build_node(
                     }
                 }
                 if let Some(parameter) = made.filter(|_| handed) {
-                    model.set(parameter, "direction", Value::EnumLit("in"));
+                    hand(model, parameter);
                     model.set(parameter, "isComposite", Value::Bool(false));
                 }
             }
@@ -1788,7 +1788,7 @@ fn reify_action_arguments(
                 made
             }
         };
-        model.set(parameter, "direction", Value::EnumLit("in"));
+        hand(model, parameter);
         if at == 0 && kind == ElementKind::AcceptActionUsage {
             waits_through = Some(parameter);
         }
@@ -2027,8 +2027,21 @@ fn reify_condition(model: &mut Model, node: &SyntaxNode, id: ElementId, built: &
         if has_token(node, LOOP_KW) {
             let empty = model.create(ElementKind::ReferenceUsage);
             model.add_owned(id, empty);
-            model.set(empty, "direction", Value::EnumLit("in"));
+            hand(model, empty);
         }
+        return;
+    }
+    // `'for' ... 'in' NodeParameterMember`: what a loop runs over is the
+    // value of a parameter, where a condition is the parameter itself
+    if model.kind(id).is_a(ElementKind::ForLoopActionUsage) {
+        let parameter = model.create(ElementKind::ReferenceUsage);
+        model.add_owned(id, parameter);
+        hand(model, parameter);
+        let value = model.create(ElementKind::FeatureValue);
+        model.add_owned(parameter, value);
+        model.set(value, "featureWithValue", Value::Ref(parameter));
+        let over = expression_of(model, value, first, asked, built);
+        model.set(value, "value", Value::Ref(over));
         return;
     }
     keep_condition(model, id, asked, first, built);
@@ -2062,7 +2075,7 @@ fn keep_condition(
     // A `ResultExpressionMembership` is owned by a function or an
     // expression, which a loop node is neither, and
     // `validateResultExpressionMembershipOwningType` says so.
-    model.set(condition, "direction", Value::EnumLit("in"));
+    hand(model, condition);
 }
 
 /// The expression something is written with, under what owns it, or an
@@ -3043,6 +3056,17 @@ fn handed_body(kind: ElementKind, child: &SyntaxNode) -> bool {
             .any(|it| it.kind() == SyntaxKind::BODY && has_token(&it, SyntaxKind::L_BRACE))
 }
 
+/// Make `parameter` one its node is handed: an input, held through a
+/// `ParameterMembership`, as every parameter the notation of an action
+/// node gives it is (SysML 8.2.2.17: `NodeParameterMember`,
+/// `EmptyParameterMember`, `ExpressionParameterMember`,
+/// `ActionBodyParameterMember`). One the source declares, `in x;`, is a
+/// member of the action like any other.
+fn hand(model: &mut Model, parameter: ElementId) {
+    model.set(parameter, "direction", Value::EnumLit("in"));
+    model.set_member_role(parameter, Role::Parameter);
+}
+
 /// The one parameter a structured control node's braces stand for.
 ///
 /// `if c { a; b; }` hands the node a single body, not two members of
@@ -3058,7 +3082,7 @@ fn body_parameter(model: &mut Model, id: ElementId, body: &SyntaxNode) -> Option
     // `ActionBodyParameterMember : ParameterMembership`, and
     // `validateUsageIsReferential` says what is handed to a behaviour is
     // not something it is made of.
-    model.set(parameter, "direction", Value::EnumLit("in"));
+    hand(model, parameter);
     model.set(parameter, "isComposite", Value::Bool(false));
     Some(parameter)
 }
@@ -3695,7 +3719,7 @@ mod tests {
                     for_loop,
                     vec![
                         ElementKind::ReferenceUsage,
-                        ElementKind::OperatorExpression,
+                        ElementKind::ReferenceUsage,
                         ElementKind::ActionUsage
                     ]
                 ),
@@ -3703,7 +3727,7 @@ mod tests {
                     for_loop,
                     vec![
                         ElementKind::ReferenceUsage,
-                        ElementKind::OperatorExpression,
+                        ElementKind::ReferenceUsage,
                         ElementKind::ActionUsage
                     ]
                 ),
@@ -4670,11 +4694,12 @@ mod tests {
             .expect("the loop declares what it binds");
         assert_eq!(model.kind(variable), ElementKind::ReferenceUsage);
         let asked = model
-            .owned(loop_node)
-            .iter()
-            .find(|&&id| an_expression(&model, id))
-            .copied()
+            .descendants(loop_node)
+            .into_iter()
+            .find(|&id| an_expression(&model, id))
             .expect("the loop says what it iterates over");
+        let value = model.owner(asked).unwrap();
+        assert_eq!(model.kind(value), ElementKind::FeatureValue);
         assert_eq!(
             crate::expression_text(&model, asked).as_deref(),
             Some("1..3")

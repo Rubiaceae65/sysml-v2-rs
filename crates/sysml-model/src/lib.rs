@@ -114,6 +114,9 @@ pub enum Role {
     Verify,
     /// `render asTreeDiagram;` -- how a view is drawn
     Render,
+    /// what the notation of an action node hands it: the condition of an
+    /// `if`, what a `send` sends, the body in braces
+    Parameter,
 }
 
 /// The membership an owned element is owned through.
@@ -147,6 +150,7 @@ pub fn membership_of(role: Role) -> ElementKind {
         Role::Frame => ElementKind::FramedConcernMembership,
         Role::Verify => ElementKind::RequirementVerificationMembership,
         Role::Render => ElementKind::ViewRenderingMembership,
+        Role::Parameter => ElementKind::ParameterMembership,
     }
 }
 
