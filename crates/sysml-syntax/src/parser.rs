@@ -77,6 +77,7 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
         declaring_effect: false,
         stops_at_then: false,
         handed_body: false,
+        declares_action: false,
         connector_ends: false,
         named: false,
         guard: false,
@@ -174,6 +175,9 @@ struct Parser<'t> {
     /// is handed, `if c action t { } else ...`, whose `else` is the
     /// node's own and not this declaration's.
     handed_body: bool,
+    /// Set for the tail of an `action` usage, which may go on to the node it
+    /// names: `action q if c action t { }`.
+    declares_action: bool,
 }
 
 impl Parser<'_> {
@@ -1097,6 +1101,7 @@ impl Parser<'_> {
         let stops = std::mem::replace(&mut self.stops_at_then, effect);
         self.named = self.pos != before;
         self.handed_body = handed;
+        self.declares_action = kind_kw == ACTION_KW && node == USAGE;
         if is_metadata && node == USAGE {
             self.metadata_tail();
         } else if ended {
@@ -1150,6 +1155,7 @@ impl Parser<'_> {
         // UsageDeclaration? )? '{' ActionBodyItem* '}'`, once, after what
         // the node asks
         let mut hands = matches!(led, IF_KW | WHILE_KW);
+        let names_a_node = std::mem::take(&mut self.declares_action);
         if led == ACCEPT_KW {
             let before = self.pos;
             self.opt_accepted_type();
@@ -1310,15 +1316,7 @@ impl Parser<'_> {
                     // first body; nothing else in the language does --
                     // and a body handed to an `if` leaves its `else` to it
                     if self.at(ELSE_KW) && !handed {
-                        // `else if d { ... }` hands the branch an `if` of
-                        // its own -- `ActionBodyParameterMember |
-                        // IfNodeParameterMember` -- and read on in this
-                        // statement its condition was a loose expression
-                        // and its body a second `else`
-                        if self.nth(1) == IF_KW {
-                            self.bump(); // `else`
-                            let cp = self.checkpoint();
-                            self.if_member(cp);
+                        if self.else_if() {
                             return;
                         }
                         continue;
@@ -1486,6 +1484,9 @@ impl Parser<'_> {
                     // the `until` after a loop's body closes it as a
                     // statement of its own, as after `loop action b { }`
                     if self.at(ELSE_KW) {
+                        if self.else_if() {
+                            return;
+                        }
                         continue;
                     }
                     return;
@@ -1517,6 +1518,9 @@ impl Parser<'_> {
                 }
                 _ if self.at_expr_start() => {
                     self.guard = here == IF_KW;
+                    // `action q if c action t { }`: a named `if` is handed
+                    // its body as one without a name is
+                    hands |= names_a_node && self.guard;
                     self.expression();
                     operand = true;
                 }
@@ -1526,6 +1530,20 @@ impl Parser<'_> {
                 )),
             }
         }
+    }
+
+    /// `else if d { ... }` hands the branch an `if` of its own --
+    /// `ActionBodyParameterMember | IfNodeParameterMember` -- and read on in
+    /// the statement before it its condition was a loose expression and its
+    /// body a second `else`. Whether that is what the `else` here goes on to.
+    fn else_if(&mut self) -> bool {
+        if self.nth(1) != IF_KW {
+            return false;
+        }
+        self.bump(); // `else`
+        let cp = self.checkpoint();
+        self.if_member(cp);
+        true
     }
 
     /// `if c then a else b;` and `if c { ... } else { ... }` are one action

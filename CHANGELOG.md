@@ -10,6 +10,15 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### The body of a named `if` may carry a declaration
+
+`sysmlv2-syntax`, `sysmlv2-model`
+
+`action q if n > 1 action t { ... }` did not parse, though the same `if`
+without a name did, and neither did `if n > 1 action t { ... } else if
+...` (SysML 8.2.2.17.7, `ActionBodyParameter : ActionUsage = ( 'action'
+UsageDeclaration? )? '{' ActionBodyItem* '}'`).
+
 ### A named `if` is the branch it declares
 
 `sysmlv2-model`

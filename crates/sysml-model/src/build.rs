@@ -2610,9 +2610,11 @@ fn usage_kind(
     // branch. Read as a plain action, what it asks is in the model nowhere.
     if kws.first() == Some(&ACTION_KW)
         && node.children().any(|it| it.kind() == COND_EXPR)
-        && node
-            .children()
-            .any(|it| it.kind() == BODY && has_token(&it, L_BRACE))
+        && node.children().any(|it| {
+            // the braces, or the action declared to hold them: `(
+            // 'action' UsageDeclaration? )? '{' ActionBodyItem* '}'`
+            it.kind() == USAGE || (it.kind() == BODY && has_token(&it, L_BRACE))
+        })
     {
         return ElementKind::IfActionUsage;
     }
@@ -4727,6 +4729,54 @@ mod tests {
         // a body with no condition stays the plain action it is
         let (kind, ..) = read("action def A { action q { action x; } }\n");
         assert_eq!(kind, ElementKind::ActionUsage);
+    }
+
+    /// `action q if n > 1 action t { ... }`: `ActionBodyParameter = ( 'action'
+    /// UsageDeclaration? )? '{' ActionBodyItem* '}'` (SysML 8.2.2.17.7), so
+    /// the body may carry a declaration after a named `if` as after one
+    /// without a name.
+    #[test]
+    fn the_body_of_a_named_if_may_carry_a_declaration() {
+        let handed = |text: &str| -> (ElementKind, Vec<(ElementKind, Option<String>, usize)>) {
+            let parse = sysml_syntax::parse(text);
+            assert!(parse.ok(), "{text}: {:?}", parse.errors());
+            let (model, roots) = build_model(&parse);
+            let branch = *model
+                .owned(roots[0])
+                .iter()
+                .find(|&&it| model.kind(it) == ElementKind::IfActionUsage)
+                .unwrap_or_else(|| panic!("{text}: no branch"));
+            let owned = model
+                .owned(branch)
+                .iter()
+                .map(|&it| {
+                    (
+                        model.kind(it),
+                        model.name(it).map(str::to_owned),
+                        model.owned(it).len(),
+                    )
+                })
+                .collect();
+            (model.kind(branch), owned)
+        };
+        for written in [
+            "if n > 1 action t { action x; }",
+            "if n > 1 action { action x; }",
+            "if n > 1 action t : T { action x; }",
+            "if n > 1 action t { action x; } else action e { action y; }",
+            "if n > 1 action t { action x; } else { action y; }",
+            "if n > 1 { action x; } else action e { action y; }",
+            "if n > 1 action t { action x; } else if n > 2 action e { action y; }",
+        ] {
+            let plain = handed(&format!("action def A {{ {written} }}\n"));
+            for named in ["action q", "then action q", "action q : D"] {
+                assert_eq!(
+                    handed(&format!("action def A {{ {named} {written} }}\n")),
+                    plain,
+                    "{named} {written}"
+                );
+            }
+        }
     }
 
     /// `InterfaceUsageDeclaration = UsageDeclaration ValuePart? ( 'connect'
