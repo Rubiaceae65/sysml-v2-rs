@@ -580,3 +580,63 @@ fn a_metadata_access_names_the_element_it_reads() {
         checked.violations
     );
 }
+
+/// Every form an expression is written in, in every place the notation
+/// has for one, read with the standard library: none breaks a constraint
+/// the standard holds expressions to.
+#[test]
+fn no_form_of_an_expression_breaks_a_constraint() {
+    let forms = [
+        "size((all Crate)->select { in crate : Crate; crate.books == room }) <= 2",
+        "(all Crate)->forAll { in crate : Crate; crate.books <= room }",
+        "crates.books->reduce NumericalFunctions::'+' == room",
+        "load istype Crate",
+        "load hastype Crate",
+        "(load as Crate).books > 2",
+        "(room + 1) * -2 < 0",
+        "(1, 2, 3)#(2) == room",
+        "crates#(1).books == room",
+        "not true and false or (room > 1 implies room >= 1)",
+        "true",
+        "(if room > 1 ? 1 else 2) == 1",
+        "null == null",
+        "room ?? 3 == 3",
+    ];
+    let mut ws = Workspace::new();
+    ws.load_dir(&sysml_corpus::library())
+        .expect("the library loads");
+    ws.resolve_all();
+    for form in forms {
+        let text = format!(
+            "package Yard {{\n\
+             \tprivate import ScalarValues::*;\n\
+             \tprivate import ControlFunctions::*;\n\
+             \tprivate import SequenceFunctions::size;\n\
+             \tpart def Crate {{ attribute books : Natural; }}\n\
+             \tpart def Dock {{\n\
+             \t\tattribute room : Natural;\n\
+             \t\tpart load;\n\
+             \t\tpart crates : Crate[*];\n\
+             \t\tconstraint kept {{ {form} }}\n\
+             \t\tcalc told {{ {form} }}\n\
+             \t\tattribute held : Boolean = {form};\n\
+             \t}}\n\
+             \taction def Work {{\n\
+             \t\tattribute room : Natural;\n\
+             \t\tpart load;\n\
+             \t\tpart crates : Crate[*];\n\
+             \t\tif {form} {{ action a; }}\n\
+             \t\twhile {form} {{ action b; }}\n\
+             \t}}\n\
+             }}\n"
+        );
+        let file = ws.add_file("yard.sysml", &text);
+        ws.resolve_files(&[file]);
+        let found = ws.findings(&[file]);
+        assert!(found.syntax.is_empty(), "{form}: {found:?}");
+        assert!(found.names.is_empty(), "{form}: {found:?}");
+        let violations = ws.check_rules(&[file]).violations;
+        let said: Vec<&str> = violations.iter().map(|it| it.rule).collect();
+        assert_eq!(said, Vec::<&str>::new(), "{form}");
+    }
+}

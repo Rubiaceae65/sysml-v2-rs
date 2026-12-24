@@ -1395,14 +1395,10 @@ fn text_beneath(model: &Model, element: ElementId) -> Option<String> {
     }
 }
 
-/// The condition a transition is guarded by, as it was written. The model
-/// keeps it as a textual representation of the guard expression, since the
-/// expression tree itself is not made of elements.
+/// The condition a transition is guarded by, as it was written.
 fn guard_text(model: &Model, transition: ElementId) -> Option<String> {
     let guard = first_reference(model, transition, "guardExpression")?;
-    // the representation is the only thing the reified guard owns
-    let written = *model.owned(guard).first()?;
-    model.maybe(written, "body")?.as_str().map(str::to_string)
+    sysml_model::expression_text(model, guard)
 }
 
 /// The first element a `RefList` property points at.
@@ -2450,10 +2446,10 @@ fn features_except(
 /// `while-condition ='while condition'`, `until-condition ='until
 /// condition'`, `iteration ='for iterator'`.
 fn condition_compartment(model: &Model, member: ElementId) -> Option<&'static str> {
-    if !model.kind(member).is_a(ElementKind::Expression) {
-        return None;
-    }
+    // the expression a parameter of the node is, or has for its value
     let owner = model.owner(member)?;
+    direction_of(model, member).filter(|&it| it == "in")?;
+    sysml_model::handed_expression(model, member)?;
     match model.kind(owner) {
         ElementKind::IfActionUsage => Some("if condition"),
         // `loop { ... } until n == 7;` stops once the condition holds,
@@ -2714,7 +2710,8 @@ fn shown_relationship(model: &Model, member: ElementId) -> Option<(&'static str,
     // What an `if` or a loop asks has no name of its own, only the text
     // it was written as, and goes in a compartment named for the question
     if let Some(label) = condition_compartment(model, member) {
-        let asked = written_text(model, member)?;
+        let asked = sysml_model::handed_expression(model, member)?;
+        let asked = sysml_model::expression_text(model, asked)?;
         // A loop keeps the name it binds apart from the sequence it
         // iterates over, because they are two members of it. The
         // compartment shows the iteration the way it was written.

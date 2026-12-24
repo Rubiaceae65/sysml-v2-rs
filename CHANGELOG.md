@@ -10,6 +10,13 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### The text kept of an expression is no element of the standard's
+
+`sysmlv2-model`, `sysmlv2-interchange`
+
+The `TextualRepresentation` the builder keeps beside an expression is told
+apart from one the model writes, and `stated` leaves it out.
+
 ### What an action node is handed is a parameter of it
 
 `sysmlv2-model`, `sysmlv2-interchange`, `sysmlv2-diagram`
@@ -26,7 +33,11 @@ value of such a parameter (`NodeParameterMember`) and not the parameter.
 
 `x istype T` held a `Membership` that named `T`. The grammar has a
 `TypeReference : Feature` typed by it there, a parameter of a test and what
-a cast, `x as T`, comes to (KerML 8.2.5.8.1).
+a cast, `x as T`, comes to (KerML 8.2.5.8.1). In `all T` it is a member of
+the expression and no parameter: `BaseFunctions::'all'` takes none, and
+`validateInvocationExpressionParameterRedefinition` has every parameter
+redefine one. The `T` of `filter @T;` redefines the `'type'` it is and not
+the `seq` nothing was written for.
 
 ### An expression stands where the grammar has one, itself
 
@@ -37,7 +48,8 @@ calculation and a bracketed filter were each an `Expression` of nothing in
 particular around the one written, and the filter was its text alone. The
 membership each is owned through owns the expression written. A body in
 braces, `{ in x; x > 0 }`, is a `FeatureReferenceExpression` that refers to
-the `Expression` it holds (KerML 8.2.5.8.3).
+the `Expression` it holds (KerML 8.2.5.8.3). A literal has the place in the
+text it was written at.
 
 ### A number is held as it is written
 

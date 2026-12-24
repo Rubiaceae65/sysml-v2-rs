@@ -1003,14 +1003,7 @@ fn constraints(ws: &Workspace, owned: &[ElementId], role: Role) -> Vec<String> {
         .iter()
         .copied()
         .filter(|&child| model.member_role(child) == Some(role))
-        .filter_map(|constraint| {
-            model
-                .owned(constraint)
-                .iter()
-                .copied()
-                .find(|&it| model.kind(it) == ElementKind::Expression)
-                .and_then(|it| sysml_model::expression_text(model, it))
-        })
+        .filter_map(|constraint| sysml_model::result_expression_text(model, constraint))
         .collect()
 }
 
@@ -1283,10 +1276,7 @@ fn loop_clauses(model: &sysml_model::Model, structured: ElementId) -> Vec<Elemen
 
 /// The text of a condition clause.
 fn clause_text(model: &sysml_model::Model, clause: ElementId) -> Option<String> {
-    if !model.kind(clause).is_a(ElementKind::Expression) {
-        return None;
-    }
-    sysml_model::expression_text(model, clause)
+    sysml_model::expression_text(model, sysml_model::handed_expression(model, clause)?)
 }
 
 /// What a literal's value reads as in the text of a condition.
@@ -1432,7 +1422,7 @@ fn step(
                 step.body = Some(clause_block(ws, *body));
             }
         }
-        // `for x in seq { ... }`: the sequence is the clause that is an
+        // `for x in seq { ... }`: the sequence is the clause that has an
         // expression, the body the one that is an action
         "for" => {
             step.condition = clauses.iter().find_map(|&it| clause_text(model, it));

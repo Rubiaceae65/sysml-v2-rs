@@ -272,7 +272,7 @@ fn an_if_or_a_loop_without_what_it_needs_is_not_performed() {
 
 #[test]
 fn a_condition_that_is_no_bool_is_not_performed() {
-    for condition in ["3", "n + 1", "\"s\"", "seq", "(flag)"] {
+    for condition in ["3", "n + 1", "\"s\"", "seq"] {
         assert_eq!(
             why_not_performed(&format!(
                 "\t\twhile {condition} {{ action a : Measure; }}\n"
@@ -290,6 +290,14 @@ fn a_condition_that_is_no_bool_is_not_performed() {
         why_not_performed("\t\tloop action l { action a : Measure; } until n;\n"),
         "the condition `n` is past what this generator translates into a `bool`."
     );
+}
+
+/// Parentheses are no expression of their own (KerML 8.2.5.8.3): what they
+/// hold is what is asked.
+#[test]
+fn a_condition_in_parentheses_is_what_they_hold() {
+    let rust = generate(&run("\t\twhile (flag) { action a : Measure; }\n"));
+    assert!(rust.contains("while flag {"), "{rust}");
 }
 
 #[test]

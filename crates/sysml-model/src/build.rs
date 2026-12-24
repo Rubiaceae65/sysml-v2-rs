@@ -1065,6 +1065,7 @@ fn value_expression(
         let literal = model.create(kind);
         model.add_owned(membership, literal);
         model.set(literal, "value", value);
+        built.source.push((literal, written.clone()));
         return literal;
     }
     // `NullExpression = 'null' | '(' ')'` and `LiteralInfinity = '*'`
@@ -1074,6 +1075,7 @@ fn value_expression(
     if let Some(kind) = valueless_literal(written) {
         let literal = model.create(kind);
         model.add_owned(membership, literal);
+        built.source.push((literal, written.clone()));
         return literal;
     }
     // `( a + b )` is what is inside it and nothing more; `(a, b, c)` is a
@@ -1190,7 +1192,17 @@ fn value_expression(
                                 false => {
                                     let asked = model.create(ElementKind::Feature);
                                     model.add_owned(expression, asked);
-                                    model.set(asked, "direction", Value::EnumLit("in"));
+                                    // The grammar has a parameter in `all T`
+                                    // too, and `BaseFunctions::'all'` takes
+                                    // none: what is handed over has to
+                                    // redefine one, so the type is a member
+                                    // and no feature of the expression
+                                    match has_token(written, SyntaxKind::ALL_KW) {
+                                        true => model.set_owning_member(asked),
+                                        false => {
+                                            model.set(asked, "direction", Value::EnumLit("in"));
+                                        }
+                                    }
                                     asked
                                 }
                             };

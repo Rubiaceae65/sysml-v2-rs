@@ -370,6 +370,21 @@ pub fn expression_text(model: &Model, expression: ElementId) -> Option<String> {
     })
 }
 
+/// The expression an action node is handed as `parameter`: the parameter
+/// itself for what an `if` or a `while` asks, and its value for what a
+/// `for` runs over. Nothing for a body, or for the empty parameter of a
+/// bare `loop`.
+pub fn handed_expression(model: &Model, parameter: ElementId) -> Option<ElementId> {
+    if model.kind(parameter).is_a(ElementKind::Expression) {
+        return Some(parameter);
+    }
+    let owned = model.owned(parameter).iter();
+    let value = owned
+        .copied()
+        .find(|&it| model.kind(it) == ElementKind::FeatureValue)?;
+    model.maybe(value, "value")?.as_id()
+}
+
 /// The trailing result expression of a calculation body, as written --
 /// the last one wins, as the specification has it.
 pub fn result_expression_text(model: &Model, element: ElementId) -> Option<String> {
@@ -427,6 +442,11 @@ pub fn declared_value(model: &Model, usage: ElementId) -> Option<Declared> {
         Some(Value::Int(int)) => Literal::Int(*int),
         Some(Value::Bool(flag)) => Literal::Bool(*flag),
         Some(Value::String(text)) => Literal::String(text.clone()),
+        // the nearest `f64` to a real written with more digits than one
+        // holds; a whole number beyond `i64` has no literal here
+        Some(Value::Digits(digits)) if digits.contains(['.', 'e', 'E']) => {
+            Literal::Real(digits.parse().ok()?)
+        }
         _ => return expression_text(model, expression).map(Declared::Text),
     };
     Some(Declared::Literal(literal))

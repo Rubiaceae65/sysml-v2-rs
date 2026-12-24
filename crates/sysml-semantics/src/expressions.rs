@@ -425,7 +425,14 @@ impl Workspace {
                 .copied()
                 .zip(named.into_iter().flatten())
                 .collect(),
-            false => handed.into_iter().zip(taken).collect(),
+            // `filter @Safety;` writes the type alone, which is still what
+            // the second parameter takes
+            false => match handed[..] {
+                [asked] if self.types_named.contains_key(&asked) => {
+                    taken.last().map(|&it| (asked, it)).into_iter().collect()
+                }
+                _ => handed.into_iter().zip(taken).collect(),
+            },
         };
         for (argument, input) in pairs {
             self.reified(

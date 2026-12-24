@@ -159,6 +159,10 @@ pub(crate) fn spaceless(written: &str) -> String {
 /// zero, so a bracket naming one of those alone is not translated at
 /// all. Kelvin is both kinds of unit, and is counted as one.
 fn bracket_factor(model: &Model, unit: ElementId) -> Option<f64> {
+    // `x[1]` counts a place and names no unit
+    if model.kind(unit).is_a(ElementKind::LiteralExpression) {
+        return None;
+    }
     if model.kind(unit) == ElementKind::FeatureReferenceExpression {
         let named = referent(model, unit)?;
         let kinds: Vec<&str> = model
