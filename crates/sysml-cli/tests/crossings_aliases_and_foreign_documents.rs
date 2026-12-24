@@ -71,6 +71,28 @@ fn the_result_of_a_calculation_that_cannot_be_said_is_left_out() {
     assert_eq!(w.unwritten, [("Expression".to_string(), "C".to_string())]);
 }
 
+/// A document can hold a name no text gives: the element is left out and
+/// said to be, never written so that it is not read back.
+#[test]
+fn an_element_whose_name_has_no_spelling_is_left_out() {
+    let mut doc = document("m.sysml", "package P { part def Odd; part def Plain; }");
+    let odd = doc
+        .iter()
+        .position(|it| it["declaredName"] == "Odd")
+        .unwrap();
+    doc[odd]["declaredName"] = json!("a\rb");
+    let w = written_from(&doc, false);
+    says(
+        &w.sysml,
+        &["part def Plain;", "// not written: PartDefinition"],
+    );
+    assert!(!w.sysml.contains("\\r"), "{}", w.sysml);
+    assert_eq!(
+        w.unwritten,
+        [("PartDefinition".to_string(), "P::'a\rb'".to_string())]
+    );
+}
+
 /// A KerML feature is `const` and an `end` at once, and a classifier has
 /// a short name as a definition has.
 #[test]

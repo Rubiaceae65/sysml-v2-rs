@@ -221,6 +221,10 @@ pub(crate) fn shared_indent(lines: &[&str]) -> String {
 /// written plainly reads back as the keyword rather than as a name.
 /// Inside the quotes a backslash and a quote are escaped again, undoing
 /// what [`unquote`] did when the name was read.
+///
+/// A name with a carriage return in it has no spelling ([`has_no_spelling`]):
+/// it comes back with that character as it is, which the parser refuses.
+/// Whoever writes a model asks first.
 pub fn quote(name: &str) -> String {
     let basic = !name.is_empty()
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -240,13 +244,20 @@ pub fn quote(name: &str) -> String {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             _ => out.push(ch),
         }
     }
     out.push('\'');
     out
+}
+
+/// Whether no text of the notation gives this name: a carriage return is
+/// not printable, so it cannot stand in the quotes, and is none of the
+/// seven escapes of KerML 8.2.2.3, Table 4. A document of another tool can
+/// hold such a name all the same.
+pub fn has_no_spelling(name: &str) -> bool {
+    name.contains('\r')
 }
 
 /// A qualified name the way the notation has to write it, each segment
@@ -315,7 +326,6 @@ fn unquote_with(text: &str, quote: char) -> String {
             Some('b') => out.push('\u{8}'),
             Some('f') => out.push('\u{c}'),
             Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
             Some('t') => out.push('\t'),
             // `\'`, `\"`, `\\`: the character itself
             Some(other) => out.push(other),
@@ -473,7 +483,7 @@ mod name_tests {
         assert_eq!(unquote("'it\\'s'"), "it's");
         assert_eq!(unquote("'a\\\\b'"), "a\\b");
         assert_eq!(unquote("'tab\\there'"), "tab\there");
-        assert_eq!(unquote("'\\b\\f\\n\\r'"), "\u{8}\u{c}\n\r");
+        assert_eq!(unquote("'\\b\\f\\n'"), "\u{8}\u{c}\n");
         // an escape the language does not define is an error where the text
         // is parsed; asked for by itself it stands for its character
         assert_eq!(unquote("'\\q'"), "q");
@@ -498,6 +508,21 @@ mod name_tests {
 #[cfg(test)]
 mod quoting_tests {
     use super::*;
+
+    /// The law of the two: a name is spelled so that the parser gives it
+    /// back, or it has no spelling, and what is written then is refused.
+    #[test]
+    fn a_name_is_read_back_or_has_no_spelling() {
+        for ch in ('\u{1}'..='\u{7f}').chain(['é', 'こ']) {
+            let name = format!("a{ch}b");
+            let written = quote(&name);
+            let parse = parse(&format!("part def {written};"));
+            assert_eq!(parse.ok(), !has_no_spelling(&name), "{written:?}");
+            if parse.ok() {
+                assert_eq!(unquote(&written), name);
+            }
+        }
+    }
 
     #[test]
     fn a_qualified_name_is_written_so_it_reads_back_as_the_same_names() {

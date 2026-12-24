@@ -301,6 +301,16 @@ pub fn lex_dialect(text: &str, dialect: crate::Dialect) -> (Vec<Token>, Vec<Diag
 fn undefined_escapes(text: &str, range: &std::ops::Range<usize>, out: &mut Vec<Diagnostic>) {
     let mut chars = text[range.clone()].char_indices();
     while let Some((at, ch)) = chars.next() {
+        if ch == '\r' {
+            // printable it is not, and Table 4 has no escape for it
+            let written = range.start + at..range.start + at + 1;
+            out.push(Diagnostic::new(
+                &written,
+                "a carriage return cannot stand in a name in quotes or in a text, and no escape of \
+                 KerML stands for one",
+            ));
+            continue;
+        }
         if ch != '\\' {
             continue;
         }
@@ -463,6 +473,9 @@ mod tests {
                 }
             }
         }
+        // a carriage return is written as itself or as an escape in neither
+        assert_eq!(lex("'a\rb'").1.len(), 1);
+        assert_eq!(lex("\"a\\\rb\"").1.len(), 1);
         // the second of two backslashes begins nothing
         assert!(lex("'a\\\\.b'").1.is_empty());
         assert_eq!(lex("\"\\q\\.\"").1.len(), 2);

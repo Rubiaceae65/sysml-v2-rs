@@ -221,6 +221,15 @@ impl Writer<'_> {
         if !self.done.insert(elem) {
             return;
         }
+        // written, it would be a text the parser refuses
+        let named = [self.model.name(elem), self.model.short_name(elem)];
+        if named
+            .into_iter()
+            .flatten()
+            .any(sysml_syntax::has_no_spelling)
+        {
+            return self.leave_out(elem, &"    ".repeat(depth));
+        }
         let saved = std::mem::replace(&mut self.scope, self.model.owner(elem));
         self.member_in_scope(elem, depth);
         self.scope = saved;

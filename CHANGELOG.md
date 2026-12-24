@@ -43,6 +43,16 @@ there that resolves to nothing went unreported.
 alone. Either end may be a chain, which the relationship owns (KerML
 8.2.4.3.6), as a disjoining already had it.
 
+### A name with a carriage return has no spelling
+
+`sysmlv2-syntax`, `sysmlv2-cli`
+
+No text of the notation gives such a name: the character is not printable
+and Table 4 of KerML 8.2.2.3 has no escape for it. It was written `\r`,
+which is an error to read. As itself in quotes it is an error too now, and
+writing a model that a document gave such a name leaves the element out and
+says so.
+
 ### An escape the language does not define is an error
 
 `sysmlv2-syntax`
