@@ -243,6 +243,13 @@ impl Workspace {
                 if self.model.kind(id).is_a(ElementKind::Succession) && shared.contains(&node) {
                     continue;
                 }
+                // `transition u :> t first a then b;` and `entry action :>> begins
+                // accept s : Sig;` declare what they are as any usage does:
+                // `TransitionUsage = 'transition' ( UsageDeclaration 'first' )?`.
+                // What a `for` writes there is its variable's.
+                if self.model.kind(id) != ElementKind::ForLoopActionUsage {
+                    self.relate(id, id, false, relationship_parts(&node), &mut stats);
+                }
                 self.resolve_trigger_type(id, &node, &mut stats);
                 self.resolve_action_arguments(id, &node, &mut stats);
                 // `do senseTemperature { ... }` performs what it names
@@ -412,107 +419,7 @@ impl Workspace {
                 self.resolve_expression(bound, &written, &mut stats);
             }
             let is_definition = node.kind() == SyntaxKind::DEFINITION;
-            for (part_kind, targets) in relationship_parts(&node) {
-                for t in targets {
-                    // `member step merge ... featured by
-                    // TakePicture_snapshots { member feature
-                    // TakePicture_snapshots ... }` -- what features a
-                    // feature may be declared inside it, and the
-                    // featuring is written inside it too, so the name is
-                    // read from there before it is read from around.
-                    let found = match part_kind {
-                        SyntaxKind::FEATURED_KW => self.resolve_inside(id, &t.segments),
-                        _ => None,
-                    };
-                    let redefining = std::mem::replace(
-                        &mut self.redefining,
-                        part_kind == SyntaxKind::REDEFINITION,
-                    );
-                    let found = found.or_else(|| {
-                        self.resolve_written(
-                            id,
-                            &t.segments,
-                            may_name_itself(part_kind, is_definition),
-                            expected_kind(part_kind, is_definition, self.model.kind(id)),
-                        )
-                    });
-                    self.redefining = redefining;
-                    match found {
-                        Some(target) => {
-                            stats.resolved += 1;
-                            let file = self.file_of(id);
-                            self.record(id, file, t.range, t.name_range, &t.at, target);
-                            // `chains source.target` names the steps of
-                            // one chain, and each step is a chaining of
-                            // its own: read as a single relationship the
-                            // feature comes to have one chaining
-                            // feature, which the standard does not
-                            // allow it.
-                            //
-                            // `chainingFeature` is derived from those, and
-                            // kept beside them because that is where
-                            // everything reading a chain looks: left
-                            // empty, `feature c chains f.x` was a chain
-                            // with no steps to everything but the rules.
-                            if part_kind == SyntaxKind::CHAINS_KW {
-                                let mut chain = Vec::new();
-                                for depth in 1..=t.segments.len() {
-                                    if let Some(step) = self.resolve_from(id, &t.segments[..depth])
-                                    {
-                                        let made = self.reify(id, is_definition, part_kind, step);
-                                        self.stands_at.insert(made, t.range.start());
-                                        chain.push(step);
-                                    }
-                                }
-                                self.try_set(id, "chainingFeature", Value::RefList(chain));
-                                continue;
-                            }
-                            // A dotted operand names a chain, not the feature at the end of it. The
-                            // published abstract syntax makes a `Feature` of its own of it, carrying
-                            // the steps as `FeatureChaining` -- `Occurrences.kermlx` does exactly
-                            // that. Read as the last step alone, the operand is the feature that step
-                            // names anywhere rather than the one this path reaches, and what features
-                            // it is read off the wrong element -- which is the whole of what
-                            // `validateSubsettingFeaturingTypes` and
-                            // `validateRedefinitionFeaturingTypes` ask.
-                            //
-                            // A reference subsetting is one too -- many of them under the standard
-                            // library alone -- and a connector end written `lcp ::> w.lcp` reaches
-                            // what it relates through the chain. For a cross subsetting there is
-                            // more: `deriveFeatureCrossFeature` reads
-                            // `crossedFeature.chainingFeature->at(2)`, and
-                            // `validateCrossSubsettingCrossedFeature` holds the first step to being
-                            // the other end of the association.
-                            let names_a_chain = matches!(
-                                part_kind,
-                                SyntaxKind::CROSSES_KW
-                                    | SyntaxKind::REDEFINITION
-                                    | SyntaxKind::REFERENCES
-                                    | SyntaxKind::DISJOINT_KW
-                                    // `OwnedFeatureInverting = ... |
-                                    // invertingFeature = OwnedFeatureChain`
-                                    | SyntaxKind::INVERSE_KW
-                            ) || part_kind == SyntaxKind::SUBSETTING
-                                && !is_definition;
-                            let made = match names_a_chain {
-                                true => self.reify_through(
-                                    id,
-                                    is_definition,
-                                    part_kind,
-                                    (&t.segments, &t.chain),
-                                    target,
-                                ),
-                                false => self.reify(id, is_definition, part_kind, target),
-                            };
-                            self.stands_at.insert(made, t.range.start());
-                        }
-                        None => {
-                            let file = self.file_of(id);
-                            self.record_miss(file, t.range, &t.segments, &mut stats);
-                        }
-                    }
-                }
-            }
+            self.relate(id, id, is_definition, relationship_parts(&node), &mut stats);
             self.resolve_adapted(id, &node, &mut stats);
             // `connection c : L connect a to b;` is written as a usage, so
             // its ends arrive here rather than through a connector
@@ -541,6 +448,120 @@ impl Workspace {
         self.imply_for(ids);
         stats.lookups = self.lookups - began;
         stats
+    }
+    /// Relate `id` by every relationship clause among `parts`, which stand
+    /// in the statement of `written`. The names are looked up from `id`: what
+    /// owns it may inherit what they name.
+    ///
+    /// Mostly the two are one. A feature with no declaration of its own is
+    /// written in the statement of another: `accept s :>> t : Sig` says all
+    /// of that of the payload `s`, and `for n : T :> m in xs` of `n`.
+    pub(crate) fn relate(
+        &mut self,
+        id: ElementId,
+        written: ElementId,
+        is_definition: bool,
+        parts: Vec<(SyntaxKind, Vec<Target>)>,
+        stats: &mut ResolveStats,
+    ) {
+        for (part_kind, targets) in parts {
+            for t in targets {
+                // `member step merge ... featured by
+                // TakePicture_snapshots { member feature
+                // TakePicture_snapshots ... }` -- what features a
+                // feature may be declared inside it, and the
+                // featuring is written inside it too, so the name is
+                // read from there before it is read from around.
+                let found = match part_kind {
+                    SyntaxKind::FEATURED_KW => self.resolve_inside(id, &t.segments),
+                    _ => None,
+                };
+                let redefining =
+                    std::mem::replace(&mut self.redefining, part_kind == SyntaxKind::REDEFINITION);
+                let found = found.or_else(|| {
+                    self.resolve_written(
+                        id,
+                        &t.segments,
+                        may_name_itself(part_kind, is_definition),
+                        expected_kind(part_kind, is_definition, self.model.kind(id)),
+                    )
+                });
+                self.redefining = redefining;
+                match found {
+                    Some(target) => {
+                        stats.resolved += 1;
+                        let file = self.file_of(written);
+                        self.record(written, file, t.range, t.name_range, &t.at, target);
+                        // `chains source.target` names the steps of
+                        // one chain, and each step is a chaining of
+                        // its own: read as a single relationship the
+                        // feature comes to have one chaining
+                        // feature, which the standard does not
+                        // allow it.
+                        //
+                        // `chainingFeature` is derived from those, and
+                        // kept beside them because that is where
+                        // everything reading a chain looks: left
+                        // empty, `feature c chains f.x` was a chain
+                        // with no steps to everything but the rules.
+                        if part_kind == SyntaxKind::CHAINS_KW {
+                            let mut chain = Vec::new();
+                            for depth in 1..=t.segments.len() {
+                                if let Some(step) = self.resolve_from(id, &t.segments[..depth]) {
+                                    let made = self.reify(id, is_definition, part_kind, step);
+                                    self.stands_at.insert(made, t.range.start());
+                                    chain.push(step);
+                                }
+                            }
+                            self.try_set(id, "chainingFeature", Value::RefList(chain));
+                            continue;
+                        }
+                        // A dotted operand names a chain, not the feature at the end of it. The
+                        // published abstract syntax makes a `Feature` of its own of it, carrying
+                        // the steps as `FeatureChaining` -- `Occurrences.kermlx` does exactly
+                        // that. Read as the last step alone, the operand is the feature that step
+                        // names anywhere rather than the one this path reaches, and what features
+                        // it is read off the wrong element -- which is the whole of what
+                        // `validateSubsettingFeaturingTypes` and
+                        // `validateRedefinitionFeaturingTypes` ask.
+                        //
+                        // A reference subsetting is one too -- many of them under the standard
+                        // library alone -- and a connector end written `lcp ::> w.lcp` reaches
+                        // what it relates through the chain. For a cross subsetting there is
+                        // more: `deriveFeatureCrossFeature` reads
+                        // `crossedFeature.chainingFeature->at(2)`, and
+                        // `validateCrossSubsettingCrossedFeature` holds the first step to being
+                        // the other end of the association.
+                        let names_a_chain = matches!(
+                            part_kind,
+                            SyntaxKind::CROSSES_KW
+                                | SyntaxKind::REDEFINITION
+                                | SyntaxKind::REFERENCES
+                                | SyntaxKind::DISJOINT_KW
+                                // `OwnedFeatureInverting = ... |
+                                // invertingFeature = OwnedFeatureChain`
+                                | SyntaxKind::INVERSE_KW
+                        ) || part_kind == SyntaxKind::SUBSETTING
+                            && !is_definition;
+                        let made = match names_a_chain {
+                            true => self.reify_through(
+                                id,
+                                is_definition,
+                                part_kind,
+                                (&t.segments, &t.chain),
+                                target,
+                            ),
+                            false => self.reify(id, is_definition, part_kind, target),
+                        };
+                        self.stands_at.insert(made, t.range.start());
+                    }
+                    None => {
+                        let file = self.file_of(written);
+                        self.record_miss(file, t.range, &t.segments, stats);
+                    }
+                }
+            }
+        }
     }
     /// Put what each element owns in the order it is written.
     ///

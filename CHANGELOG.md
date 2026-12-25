@@ -10,6 +10,19 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### What a statement declares relates to what it says
+
+`sysmlv2-semantics`
+
+`entry accept placed :>> put : Put;` typed the payload and dropped the
+redefinition, whether `put` was there or not; so did a subsetting, on the
+payload of any `accept` and on the variable of a `for`, and everything a
+transition or an action node writes before its keyword: `transition u :>> t
+first a then b;`, `entry action s :>> begins accept E;`, `merge m :> n;`.
+Each is a relationship of what it is written on, as a usage's is, and a
+name that is nowhere is reported. The names are looked up from what is
+declared, so a payload may redefine one its action inherits.
+
 ### A reserved word where any declaration has its name is said to be reserved
 
 `sysmlv2-syntax`

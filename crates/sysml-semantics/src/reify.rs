@@ -1221,14 +1221,14 @@ impl Workspace {
         // first feature the loop owns and has no syntax of its own
         if self.model.kind(transition) == ElementKind::ForLoopActionUsage {
             if let Some(variable) = self.model.owned(transition).first().copied() {
-                self.type_where_written(transition, variable, relationship_parts(node), stats);
+                self.relate(variable, transition, false, relationship_parts(node), stats);
             }
             return;
         }
         // `do action : Beep` types what the transition does
         if let Some(Value::RefList(effects)) = self.model.maybe(transition, "effectAction") {
             if let Some(&effect) = effects.first() {
-                self.type_where_written(transition, effect, effect_parts(node), stats);
+                self.relate(effect, transition, false, effect_parts(node), stats);
             }
         }
         let declared = match self.model.maybe(transition, "triggerAction") {
@@ -1255,42 +1255,7 @@ impl Workspace {
         else {
             return;
         };
-        self.type_where_written(transition, trigger, payload_parts(node), stats);
-    }
-    /// Type `typed` by what the typings among `parts` name, looked up from
-    /// `written`, the element whose statement writes them.
-    fn type_where_written(
-        &mut self,
-        written: ElementId,
-        typed: ElementId,
-        parts: Vec<(SyntaxKind, Vec<Target>)>,
-        stats: &mut ResolveStats,
-    ) {
-        let file = self.file_of(written);
-        let typings = parts
-            .into_iter()
-            .filter(|(part, _)| *part == SyntaxKind::TYPING);
-        for (_, targets) in typings {
-            for t in targets {
-                match self.resolve_written(written, &t.segments, false, None) {
-                    Some(target) => {
-                        stats.resolved += 1;
-                        self.record(written, file, t.range, t.name_range, &t.at, target);
-                        self.reified(
-                            typed,
-                            ElementKind::FeatureTyping,
-                            &[
-                                ("typedFeature", Value::Ref(typed)),
-                                ("type", Value::Ref(target)),
-                            ],
-                        );
-                    }
-                    None => {
-                        self.record_miss(file, t.range, &t.segments, stats);
-                    }
-                }
-            }
-        }
+        self.relate(trigger, transition, false, payload_parts(node), stats);
     }
     /// Resolve what `satisfy r by p;` relates: the requirement named after
     /// `satisfy` and the feature named after `by`.
