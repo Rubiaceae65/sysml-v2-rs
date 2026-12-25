@@ -778,13 +778,14 @@ impl Workspace {
                 // kept as the last feature alone, which message it belonged
                 // to was nowhere in the model
                 let steps = crate::syntax::operand_chain_steps(&operand);
-                self.reify_through(
+                let made = self.reify_through(
                     id,
                     false,
                     SyntaxKind::REFERENCES,
                     (&segments, &steps),
                     target,
                 );
+                self.stands_at.insert(made, range.start());
             }
             None => self.record_miss(file, range, &segments, stats),
         }

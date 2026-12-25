@@ -1331,10 +1331,11 @@ impl Workspace {
         let owned = self.model.owned(id).iter().copied();
         let subject = owned
             .filter(|&it| self.model.member_role(it) == Some(sysml_model::Role::Subject))
-            .find_map(|it| self.reference_expression(it));
-        let Some(reference) = subject else {
+            .find_map(|it| Some((it, self.reference_expression(it)?)));
+        let Some((subject, reference)) = subject else {
             return;
         };
+        self.stands_at.insert(subject, operand.text_range().start());
         let steps = self.chain_steps(id, segments, &operand_chain_steps(operand));
         self.leads_through(reference, &steps, target);
         let chain = self.model.owned(reference).iter().copied();

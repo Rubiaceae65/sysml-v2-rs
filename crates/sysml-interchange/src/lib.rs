@@ -1723,6 +1723,15 @@ impl Writing<'_> {
             } else {
                 Json::Null
             }),
+            // `RequirementDefinition::reqId` and `RequirementUsage::reqId`
+            // redefine `declaredShortName`: the `R-1` of `requirement <'R-1'>
+            // r` has both names there, and the notation has one place for it
+            "reqId" => Some(
+                self.model
+                    .get(id, "declaredShortName")
+                    .and_then(Value::as_str)
+                    .map_or(Json::Null, Json::from),
+            ),
             "documentation" => Some(self.annotations(id, ElementKind::Documentation)),
             "textualRepresentation" => {
                 Some(self.annotations(id, ElementKind::TextualRepresentation))

@@ -292,6 +292,21 @@ mod tests {
         }
     }
 
+    /// The short name of a requirement is stated, under the name a
+    /// requirement has for it.
+    #[test]
+    fn a_requirement_states_its_short_name() {
+        let (model, extras) =
+            read("package P { requirement def <'D-1'> D; requirement <'R-1'> r; part <'P-1'> p; }");
+        let all = stated(&model, &extras);
+        let said = |name: &str| -> Vec<&Stated> {
+            all.iter().flat_map(|one| feature(one, name)).collect()
+        };
+        let text = |it: &str| Stated::String(it.to_string());
+        assert_eq!(said("reqId"), [&text("D-1"), &text("R-1")]);
+        assert_eq!(said("declaredShortName"), [&text("P-1")]);
+    }
+
     /// Ownership is a tree of the two features that say it, over the
     /// memberships too: every element but the roots is owned once.
     #[test]

@@ -48,6 +48,13 @@ by it. What a name is borrowed from is not found by the borrowed name.
 name. In `accept Go do action : D` the type `D` was given to the payload; it
 types the effect.
 
+### A requirement has its `reqId`
+
+`sysmlv2-interchange`
+
+`reqId` redefines `declaredShortName` and was written as `null` for
+`requirement <'R-1'> r;`. It is the short name.
+
 ### A reference holds what its name leads to
 
 `sysmlv2-semantics`
