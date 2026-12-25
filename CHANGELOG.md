@@ -10,6 +10,19 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A reserved word where any declaration has its name is said to be reserved
+
+`sysmlv2-syntax`
+
+`transition join first a accept E then b;` read as a transition without a
+name, and nothing was said; so did the name of what an `accept` receives,
+of a loop variable, a control node, a package, a dependency, a connector,
+a flow, an action node, a literal written without `enum`, whatever stands
+after a short name or `#Metadata`, and `def all`. Each is an error at the
+word now, as it was for the usages that had one: the word goes in quotes.
+A `def` before a typing, a multiplicity or a value (`attribute def : T;`)
+is the same. No text of the corpora or the libraries gains an error.
+
 ### `a.b.c` keeps every step, in an expression too
 
 `sysmlv2-model`, `sysmlv2-semantics`, `sysmlv2-cli`, `sysmlv2-rust`

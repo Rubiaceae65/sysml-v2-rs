@@ -1,4 +1,4 @@
-//! A reserved word written where a usage declares its name.
+//! A reserved word written where a declaration has its name.
 //!
 //! Both notations reserve their keywords, and a name spelled like one is
 //! written in single quotes: `ref action 'join' : A;`. The parser says so
@@ -15,65 +15,346 @@
 //! Identification FeatureSpecializationPart?`, and a reserved keyword is
 //! no `NAME` (KerML 8.2.2.3, 8.2.2.6; SysML 8.2.2.1.2).
 //!
-//! So the finished tree is read once more: a usage without a name whose
-//! keywords run straight into what follows a name -- a typing, a
-//! multiplicity, a specialization, a value or the body -- and whose last
-//! keyword is reserved and no keyword the language writes after the one
-//! before it ([`continues_a_declaration`]), had that word as its name.
+//! So the finished tree is read once more. A declaration without a name
+//! had a reserved word as its name where the word stands in the one place
+//! the grammar has an `Identification`, and is no keyword the language
+//! writes there:
+//!
+//! - a usage whose keywords run straight into what follows a name -- a
+//!   typing, a multiplicity, a specialization, a value or the body -- and
+//!   whose last keyword is none the language writes after the one before
+//!   it ([`continues_a_declaration`]);
+//! - the word between the keyword of a declaration and the keyword that
+//!   goes on after its name ([`goes_on_after_a_name`]): `transition join
+//!   first a then b;`, `dependency of from a to b;`, `for all in xs`,
+//!   `action do accept s : S;`;
+//! - the word between `accept` and what types the payload
+//!   (`PayloadParameter = PayloadFeature = Identification? ...`);
+//! - a literal of an enumeration written without `enum` ([`bare_literals`]);
+//! - the word after `package`, and `all` after `def`; and `def` itself
+//!   where a typing, a multiplicity or a value follows it, which no
+//!   definition has (`Definition = Identification
+//!   SubclassificationPart? DefinitionBody`).
 
 use crate::{Diagnostic, SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
 
-/// The error for every such word under `root`, in the order of the text.
-pub(crate) fn as_usage_names(root: &SyntaxNode) -> Vec<Diagnostic> {
-    let mut found = Vec::new();
-    for usage in root.descendants().filter(|node| node.kind() == USAGE) {
-        if usage.children().any(|child| child.kind() == NAME) {
+/// A direct part of a declaration: a keyword, or whatever else stands
+/// there, by its kind.
+struct Part {
+    kind: SyntaxKind,
+    word: Option<SyntaxToken>,
+    /// Whether a short name stands right before it.
+    after_short_name: bool,
+    /// Whether `#Metadata` stands right before it.
+    after_metadata: bool,
+}
+
+/// The parts of a declaration in the order of the text, without what may
+/// stand before any keyword of it and says nothing of its name: trivia,
+/// `#Metadata` and the short name. A keyword read as an expression of its
+/// own (`true`, `false`, `null`, and a `default` that no value follows)
+/// is the keyword.
+fn parts(node: &SyntaxNode) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut after_short_name = false;
+    let mut after_metadata = false;
+    for part in node.children_with_tokens() {
+        let kind = part.kind();
+        if kind.is_trivia() {
             continue;
         }
-        let parts: Vec<SyntaxElement> = usage
-            .children_with_tokens()
-            .filter(|part| !part.kind().is_trivia())
-            .collect();
-        // The keywords the declaration begins with: the last of them is
-        // where a name would stand.
-        let keywords: Vec<&SyntaxToken> = parts
-            .iter()
-            .map_while(|part| part.as_token().filter(|token| token.kind().is_keyword()))
-            .collect();
-        let [.., before, word] = keywords.as_slice() else {
+        if kind == PREFIX_METADATA {
+            after_metadata = true;
             continue;
-        };
-        let Some(next) = parts
-            .get(keywords.len())
-            .and_then(SyntaxElement::as_node)
-            .map(SyntaxNode::kind)
-            .filter(|next| {
-                matches!(
-                    next,
-                    TYPING | MULTIPLICITY | SUBSETTING | REDEFINITION | REFERENCES | VALUE | BODY
-                )
+        }
+        if kind == SHORT_NAME {
+            after_short_name = true;
+            continue;
+        }
+        // `part if { doc /* .. */ }`: the word and the body, taken as an
+        // expression in braces: a condition or a value has the body of the
+        // usage after it.
+        let with_its_body = part
+            .as_node()
+            .filter(|_| {
+                std::iter::successors(part.next_sibling_or_token(), |next| {
+                    next.next_sibling_or_token()
+                })
+                .find(|next| !next.kind().is_trivia())
+                .is_none_or(|next| next.kind() != BODY)
             })
-        else {
-            continue;
-        };
-        // `ordered` and `nonunique` without a name come before the
-        // specializations, and a multiplicity before them (`[1] ordered`):
-        // one written after them says the word was the name.
-        let multiplicity_after = parts
-            .iter()
-            .skip(keywords.len())
-            .any(|part| part.kind() == MULTIPLICITY);
-        if (word.kind().is_sysml_keyword() || word.kind().is_kerml_keyword())
-            && !continues_a_declaration(before.kind(), word.kind(), next, multiplicity_after)
-        {
-            let text = word.text();
-            found.push(Diagnostic {
-                range: word.text_range(),
-                message: format!("`{text}` is reserved; write `'{text}'` to use it as a name"),
+            .and_then(before_a_body);
+        let has_body = with_its_body.is_some();
+        let word = with_its_body
+            .or_else(|| match &part {
+                SyntaxElement::Token(token) => Some(token.clone()),
+                SyntaxElement::Node(node) if matches!(kind, LITERAL | VALUE) => only_token(node),
+                SyntaxElement::Node(_) => None,
+            })
+            .filter(|token| token.kind().is_sysml_keyword() || token.kind().is_kerml_keyword());
+        parts.push(Part {
+            kind: word.as_ref().map_or(kind, SyntaxToken::kind),
+            word,
+            after_short_name: std::mem::take(&mut after_short_name),
+            after_metadata: std::mem::take(&mut after_metadata),
+        });
+        if has_body {
+            parts.push(Part {
+                kind: BODY,
+                word: None,
+                after_short_name: false,
+                after_metadata: false,
             });
         }
     }
+    parts
+}
+
+/// The first token of an expression that is it and a body in braces.
+fn before_a_body(node: &SyntaxNode) -> Option<SyntaxToken> {
+    if !matches!(node.kind(), COND_EXPR | UNARY_EXPR | VALUE) {
+        return None;
+    }
+    let mut held = node
+        .children_with_tokens()
+        .filter(|part| !part.kind().is_trivia());
+    let first = held.next()?.into_token()?;
+    let body = held.next()?.kind() == BODY_EXPR;
+    (body && held.next().is_none()).then_some(first)
+}
+
+/// The one token of a node that holds nothing else but trivia.
+fn only_token(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let mut held = node
+        .children_with_tokens()
+        .filter(|part| !part.kind().is_trivia());
+    let first = held.next()?.into_token()?;
+    held.next().is_none().then_some(first)
+}
+
+/// The error for every such word under `root`, in the order of the text.
+pub(crate) fn as_names(root: &SyntaxNode) -> Vec<Diagnostic> {
+    let mut found: Vec<SyntaxToken> = Vec::new();
+    for node in root.descendants() {
+        if !matches!(
+            node.kind(),
+            USAGE | DEFINITION | PACKAGE | DEPENDENCY | CONTROL_STMT
+        ) {
+            continue;
+        }
+        let parts = parts(&node);
+        let start = found.len();
+        for three in parts.windows(3) {
+            let [before, word, after] = three else {
+                continue;
+            };
+            let payload = before.kind == ACCEPT_KW && says_what_a_feature_is(after.kind);
+            // The effect of a transition, and a node after `then`: parts of
+            // a statement, whose own name they are not.
+            let declared = node.kind() == CONTROL_STMT
+                && (before.kind == ACTION_KW || before.kind.is_control_node_kw())
+                && (says_what_a_feature_is(after.kind) || after.kind == BODY)
+                && !(before.kind == ACTION_KW
+                    && continues_a_declaration(before.kind, word.kind, after.kind, false));
+            if payload || declared || goes_on_after_a_name(before.kind, word.kind, after.kind) {
+                found.extend(word.word.clone());
+            }
+        }
+        // Otherwise the declaration's own name, where it has none.
+        if found.len() == start && !node.children().any(|child| child.kind() == NAME) {
+            found.extend(match node.kind() {
+                USAGE => named_by_its_last_keyword(&parts),
+                PACKAGE | DEFINITION => named_after_its_keyword(&parts),
+                _ => None,
+            });
+        }
+    }
+    found.extend(bare_literals(root));
+    found.sort_by_key(|word| word.text_range().start());
+    found.dedup();
     found
+        .into_iter()
+        .map(|word| {
+            let text = word.text();
+            Diagnostic {
+                range: word.text_range(),
+                message: format!("`{text}` is reserved; write `'{text}'` to use it as a name"),
+            }
+        })
+        .collect()
+}
+
+/// The words that stand for a literal of an enumeration written without
+/// `enum`: its body has nothing else but annotations (`EnumerationBody =
+/// ';' | '{' ( AnnotatingMember | EnumerationUsageMember )* '}'`,
+/// `EnumeratedValue = 'enum'? Usage`), so no other keyword begins a member.
+fn bare_literals(root: &SyntaxNode) -> Vec<SyntaxToken> {
+    let of_an_enumeration = |body: &SyntaxNode| {
+        body.kind() == BODY
+            && body.parent().is_some_and(|definition| {
+                definition.kind() == DEFINITION
+                    && parts(&definition).iter().any(|part| part.kind == ENUM_KW)
+            })
+    };
+    root.descendants()
+        .filter(of_an_enumeration)
+        .flat_map(|body| body.children())
+        .filter(|member| {
+            matches!(
+                member.kind(),
+                USAGE
+                    | CONTROL_STMT
+                    | CONNECTOR_STMT
+                    | EXPR_STMT
+                    | DEFINITION
+                    | PACKAGE
+                    | DEPENDENCY
+            )
+        })
+        .filter_map(|member| {
+            let parts = parts(&member);
+            let (word, next) = (parts.first()?, parts.get(1)?);
+            let ends = matches!(next.kind, BODY | SEMICOLON) || says_what_a_feature_is(next.kind);
+            word.word
+                .clone()
+                .filter(|_| ends && !matches!(word.kind, ENUM_KW | ORDERED_KW | NONUNIQUE_KW))
+        })
+        .collect()
+}
+
+/// Whether a part says what a feature is, straight after its name.
+fn says_what_a_feature_is(part: SyntaxKind) -> bool {
+    matches!(
+        part,
+        TYPING | MULTIPLICITY | SUBSETTING | REDEFINITION | REFERENCES | VALUE
+    )
+}
+
+/// Whether `word`, between the keyword of a declaration and `after`,
+/// stands where the grammar has the declaration's name: `after` goes on
+/// only after an `Identification` (or without one, right after `before`),
+/// so no keyword of the language stands between the two.
+fn goes_on_after_a_name(before: SyntaxKind, word: SyntaxKind, after: SyntaxKind) -> bool {
+    // KerML's sufficiency marker: `connector all from a to b`,
+    // `succession all first a then b`.
+    if word == ALL_KW && matches!(before, CONNECTOR_KW | BINDING_KW | SUCCESSION_KW | FLOW_KW) {
+        return false;
+    }
+    match before {
+        TRANSITION_KW => after == FIRST_KW,
+        SUCCESSION_KW => word != FLOW_KW && after == FIRST_KW,
+        DEPENDENCY_KW => after == FROM_KW,
+        FOR_KW => matches!(after, IN_KW | TYPING),
+        CONNECTION_KW | INTERFACE_KW => after == CONNECT_KW,
+        BINDING_KW => after == BIND_KW,
+        ALLOCATION_KW => after == ALLOCATE_KW,
+        FLOW_KW | MESSAGE_KW => matches!(after, PAYLOAD | OF_KW | FROM_KW),
+        STATE_KW => after == PARALLEL_KW,
+        // A node of an action declared with a name of its own: `action a
+        // accept s : S;`, `action a if x { }`.
+        ACTION_KW => matches!(
+            after,
+            ACCEPT_KW
+                | SEND_KW
+                | ASSIGN_KW
+                | TERMINATE_KW
+                | WHILE_KW
+                | LOOP_KW
+                | FOR_KW
+                | IF_KW
+                | COND_EXPR
+        ),
+        _ => false,
+    }
+}
+
+/// The word that stands for the name of a package or a definition.
+fn named_after_its_keyword(parts: &[Part]) -> Option<SyntaxToken> {
+    let at = parts
+        .iter()
+        .position(|part| matches!(part.kind, PACKAGE_KW | DEF_KW))?;
+    let (keyword, after) = (parts.get(at)?, parts.get(at + 1)?);
+    if keyword.kind == DEF_KW && says_what_a_feature_is(after.kind) && after.kind != SUBSETTING {
+        return keyword.word.clone();
+    }
+    after.word.clone()
+}
+
+/// The word that stands for the name of a usage: the last of the keywords
+/// it begins with, where the language does not write it there.
+fn named_by_its_last_keyword(parts: &[Part]) -> Option<SyntaxToken> {
+    let keywords = parts.iter().take_while(|part| part.word.is_some()).count();
+    if keywords == 0 {
+        return None;
+    }
+    let next = parts
+        .get(keywords)
+        .map(|next| next.kind)
+        .filter(|next| says_what_a_feature_is(*next) || *next == BODY)?;
+    // `ordered` and `nonunique` without a name come before the
+    // specializations, and a multiplicity before them (`[1] ordered`):
+    // one written after them says the word was the name.
+    let multiplicity_after = parts
+        .iter()
+        .skip(keywords)
+        .any(|part| part.kind == MULTIPLICITY);
+    // The words that say how a feature is ordered follow a name or none:
+    // the word before them is asked in their place (`part join ordered;`).
+    let mut last = keywords - 1;
+    while last > 0
+        && !multiplicity_after
+        && parts
+            .get(last)
+            .is_some_and(|part| matches!(part.kind, ORDERED_KW | NONUNIQUE_KW))
+    {
+        last -= 1;
+    }
+    let word = parts.get(last)?;
+    let own = if word.after_short_name {
+        // After its short name a declaration has a name, or goes on.
+        matches!(word.kind, ORDERED_KW | NONUNIQUE_KW) && !multiplicity_after
+    } else if let Some(before) = last.checked_sub(1).and_then(|before| parts.get(before)) {
+        continues_a_declaration(before.kind, word.kind, next, multiplicity_after)
+    } else {
+        // The one keyword of a usage is its kind; after `#Metadata` alone,
+        // which makes a usage of anything, it may stand for the name.
+        !word.after_metadata
+            || word.kind.is_def_kind_kw()
+            || place_in_the_prefix(word.kind).is_some()
+            || word.kind.is_control_node_kw()
+            || matches!(
+                word.kind,
+                ORDERED_KW
+                    | NONUNIQUE_KW
+                    | ACCEPT_KW
+                    | MESSAGE_KW
+                    | EVENT_KW
+                    | SUBJECT_KW
+                    | ACTOR_KW
+                    | STAKEHOLDER_KW
+                    | OBJECTIVE_KW
+            )
+    };
+    word.word.clone().filter(|_| !own)
+}
+
+/// Where a word that says how a usage is declared stands among the others,
+/// each of which comes once and in this order: `RefPrefix = direction?
+/// 'derived'? ( 'abstract' | 'variation' )? 'constant'?`, `BasicUsagePrefix
+/// = RefPrefix 'ref'?`, `OccurrenceUsagePrefix = BasicUsagePrefix
+/// 'individual'? PortionKind?`; `end` and `variant` begin a declaration.
+fn place_in_the_prefix(word: SyntaxKind) -> Option<u8> {
+    Some(match word {
+        END_KW | VARIANT_KW => 0,
+        IN_KW | OUT_KW | INOUT_KW => 1,
+        DERIVED_KW => 2,
+        ABSTRACT_KW | VARIATION_KW => 3,
+        CONSTANT_KW => 4,
+        REF_KW => 5,
+        INDIVIDUAL_KW => 6,
+        SNAPSHOT_KW | TIMESLICE_KW => 7,
+        _ => return None,
+    })
 }
 
 /// Whether a keyword directly after another keyword of a declaration, with
@@ -138,9 +419,33 @@ fn continues_a_declaration(
             | STAKEHOLDER_KW
             | OBJECTIVE_KW
             | STATE_KW
-    );
+            | CONNECTION_KW
+            | INTERFACE_KW
+            | ALLOCATION_KW
+            | ANALYSIS_KW
+            | VERIFICATION_KW
+            | METADATA_KW
+            | MESSAGE_KW
+    ) || before == FLOW_KW && word != ALL_KW;
     if only_declares {
         return before == STATE_KW && word == PARALLEL_KW;
+    }
+    // The words before the kind each have their place: one that stands
+    // before or beside the word it follows is no prefix there.
+    let (first, then) = (place_in_the_prefix(before), place_in_the_prefix(word));
+    if first.zip(then).is_some_and(|(first, then)| then <= first) {
+        return false;
+    }
+    // `use` is a kind only with `case`, and a metadata usage has no prefix
+    // but `#Metadata` (`MetadataUsage = UsageExtensionKeyword* ( '@' |
+    // 'metadata' ) ...`).
+    if word == USE_KW || word == METADATA_KW && first.is_some() {
+        return false;
+    }
+    // An action is no other kind besides: only a node of an action goes on
+    // after the word (below).
+    if before == ACTION_KW && (word.is_def_kind_kw() || word.is_modifier_kw()) {
+        return false;
     }
     // A keyword that says what kind of thing is declared, or how,
     // continues every other beginning: `in item : T`, `ref part : T`,
@@ -148,9 +453,14 @@ fn continues_a_declaration(
     if word.is_def_kind_kw() || word.is_modifier_kw() {
         return true;
     }
-    // A direction is followed by nothing else, and neither is the `return`
-    // of a result (`return part : Engine;`).
-    if matches!(before, IN_KW | OUT_KW | INOUT_KW | RETURN_KW) {
+    // Nothing but the rest of the prefix and the kind follows a word of the
+    // prefix, `ref` and `end` among them.
+    if first.is_some() {
+        return false;
+    }
+    // Neither does anything but the kind follow the `return` of a result
+    // (`return part : Engine;`).
+    if before == RETURN_KW {
         return false;
     }
     // `action` comes before the nodes of an action that are declared as
@@ -177,9 +487,6 @@ fn continues_a_declaration(
     // then b;`, `succession all [*] a then [*] b;`.
     if before == SUCCESSION_KW {
         return matches!(word, FIRST_KW | ALL_KW);
-    }
-    if matches!(before, REF_KW | END_KW) {
-        return false;
     }
     // The nodes and usages that begin a usage of their own after `then`,
     // `do`, `entry`, `exit` or a prefix: `then merge;`, `entry action a;`,

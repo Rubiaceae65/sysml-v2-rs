@@ -87,7 +87,7 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
     let mut errors = parser.errors;
     // What the tolerant tail took as one more keyword of a usage, where
     // the word stood for its name: said in the order of the text.
-    for found in crate::reserved::as_usage_names(&SyntaxNode::new_root(green.clone())) {
+    for found in crate::reserved::as_names(&SyntaxNode::new_root(green.clone())) {
         let at = errors
             .iter()
             .rposition(|said| said.range.start() <= found.range.start())
@@ -3060,6 +3060,111 @@ mod tests {
         }
         // in quotes each is the name
         check_ok("part def P { ref action 'join' : A; attribute 'to' : Integer; }");
+    }
+
+    /// Every other declaration the grammar gives an `Identification`, drawn
+    /// with every word SysML reserves in the place of its name: the word is
+    /// said to be reserved, at the word, and in quotes it is the name. What
+    /// each declaration leaves out are the words the language itself writes
+    /// there, for which the bare text is another declaration.
+    #[test]
+    fn a_reserved_word_where_any_declaration_is_named() {
+        const ORDER: &[&str] = &["ordered", "nonunique"];
+        const PREFIX: &[&str] = &["ordered", "nonunique", "all", "def"];
+        for (before, after, own) in [
+            (
+                "state def S { state a; state b; transition ",
+                " first a then b; }",
+                &[][..],
+            ),
+            (
+                "state def S { state a; state b; transition ",
+                " first a accept E then b; }",
+                &[],
+            ),
+            (
+                "state def S { state a; state b; transition first a accept ",
+                " : E then b; }",
+                &[],
+            ),
+            (
+                "state def S { state a; state b; transition t first a accept ",
+                " : E then b; }",
+                &[],
+            ),
+            (
+                "state def S { entry accept ",
+                " : E; then a; state a; }",
+                &[],
+            ),
+            ("action def A { accept ", " : E; }", &[]),
+            ("action def A { action a accept ", " : E; }", &[]),
+            ("action def A { action ", " accept e : E; }", &[]),
+            ("action def A { action ", " send new E() to b; }", &[]),
+            ("action def A { action ", " terminate a; }", &[]),
+            ("action def A { action ", " if a > 3 { } }", &[]),
+            ("action def A { action ", " while a > 3 { } }", &[]),
+            ("action def A { for ", " in a { } }", &[]),
+            ("action def A { for ", " : T in a { } }", &[]),
+            ("action def A { then merge ", "; }", ORDER),
+            ("action def A { then join ", "; }", ORDER),
+            (
+                "action def A { succession ",
+                " first a then b; }",
+                &["flow", "all"],
+            ),
+            ("part def P { state ", " parallel { } }", ORDER),
+            ("part def P { attribute <a> ", " : T; }", ORDER),
+            (
+                "part def P { part ",
+                " { doc /* a */ } }",
+                &["ordered", "nonunique", "def"],
+            ),
+            (
+                "part def P { part ",
+                " ordered; }",
+                &["ordered", "nonunique", "def"],
+            ),
+            ("part def P { connection ", " connect a to b; }", PREFIX),
+            ("part def P { connection ", " : C connect a to b; }", PREFIX),
+            ("part def P { interface ", " : C connect a to b; }", PREFIX),
+            ("part def P { allocation ", " allocate a to b; }", PREFIX),
+            ("part def P { flow ", " of T from a.b to c.d; }", PREFIX),
+            ("part def P { message ", " of T from a to b; }", PREFIX),
+            ("part def P { #M attribute ", " : T; }", PREFIX),
+            (
+                "part def P { #M state ",
+                "; }",
+                &["ordered", "nonunique", "def", "parallel"],
+            ),
+            ("enum def E { ", "; }", &["enum", "ordered", "nonunique"]),
+            ("package ", " { }", &[]),
+            ("library package ", " { }", &[]),
+            ("dependency ", " from a to b;", &[]),
+            ("part def ", ";", &[]),
+            ("abstract item def ", " :> A { }", &[]),
+        ] {
+            for (word, _, reserved) in crate::KEYWORDS {
+                // `new` begins an expression the grammar reserves no word for.
+                if matches!(reserved, crate::Reserved::KerML | crate::Reserved::Neither)
+                    || *word == "new"
+                    || own.contains(word)
+                {
+                    continue;
+                }
+                let text = format!("{before}{word}{after}");
+                let parse = parse(&text);
+                assert_eq!(parse.syntax().text().to_string(), text, "lossless: {text}");
+                assert!(!parse.errors().is_empty(), "nothing is said of {text}");
+                let quoted = format!("{before}'{word}'{after}");
+                check_ok(&quoted);
+            }
+            check_ok(&format!("{before}plain{after}"));
+        }
+        // The words of the language in those places stay what they are.
+        check_ok("part def P { in part : T; ref item : T; end port : T; timeslice item : T; }");
+        check_ok("part def P { ref part ordered; part nonunique ordered : T; in derived : T; }");
+        check_ok("action def A { then merge; then fork; #M join : T; do action { } }");
     }
 
     /// The same words where the language writes them straight after the
