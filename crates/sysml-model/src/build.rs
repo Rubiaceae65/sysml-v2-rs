@@ -1604,8 +1604,8 @@ fn chain_written(written: &SyntaxNode) -> Option<(SyntaxNode, usize)> {
         .clone()
         .take_while(|it| it.kind() == SyntaxKind::PATH_EXPR);
     let first = paths
-        .skip_while(|it| it.kind() == SyntaxKind::PATH_EXPR)
-        .next()?;
+        .clone()
+        .find(|it| it.kind() != SyntaxKind::PATH_EXPR)?;
     Some((first, steps.count()))
 }
 

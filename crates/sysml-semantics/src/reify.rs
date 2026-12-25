@@ -872,15 +872,12 @@ impl Workspace {
         // the feature every occurrence has of itself, and it is looked up
         // as the type it is written in because that is the scope it means.
         // What it refers to is the feature: the library's.
-        let library = match self.model.kind(target).is_a(ElementKind::Feature) {
-            true => None,
-            false => match self.source.get(&reference).map(operand_segments).as_deref() {
-                Some([only]) if only == "self" => self.named_globally("Base::Anything::self"),
-                Some([only]) if only == "that" => self.named_globally("Base::things::that"),
-                _ => None,
-            },
-        };
-        let target = library.unwrap_or(target);
+        let name = self
+            .source
+            .get(&reference)
+            .map(operand_segments)
+            .and_then(|mut it| it.pop());
+        let target = self.feature_meant(target, name.as_deref());
         self.try_set(reference, "referent", Value::Ref(target));
         // The builder stood the membership there ahead of the text the
         // expression was written as, since the standard takes the first
@@ -899,6 +896,19 @@ impl Workspace {
                 self.results_in_what_it_names(reference, target);
             }
         }
+    }
+    /// The feature `self` or `that` is a name of, where it was looked up as
+    /// the type it is written in; anything else is what was found.
+    pub(crate) fn feature_meant(&mut self, found: ElementId, name: Option<&str>) -> ElementId {
+        if self.model.kind(found).is_a(ElementKind::Feature) {
+            return found;
+        }
+        let library = match name {
+            Some("self") => self.named_globally("Base::Anything::self"),
+            Some("that") => self.named_globally("Base::things::that"),
+            _ => None,
+        };
+        library.unwrap_or(found)
     }
     /// What a feature reference comes to is what it names.
     ///
@@ -1336,6 +1346,8 @@ impl Workspace {
             return;
         };
         self.stands_at.insert(subject, operand.text_range().start());
+        // `satisfy requirement r by that` is satisfied by a feature too
+        let target = self.feature_meant(target, segments.last().map(String::as_str));
         let steps = self.chain_steps(id, segments, &operand_chain_steps(operand));
         self.leads_through(reference, &steps, target);
         let chain = self.model.owned(reference).iter().copied();

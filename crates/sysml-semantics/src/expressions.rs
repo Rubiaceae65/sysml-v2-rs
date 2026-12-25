@@ -215,6 +215,7 @@ impl Workspace {
         let Some(target) = self.resolve_operand(chain, &segments) else {
             return;
         };
+        let target = self.feature_meant(target, segments.last().map(String::as_str));
         let reached = self.chain_steps(chain, &segments, &steps);
         self.leads_through(chain, &reached[1.min(reached.len())..], target);
         if let Some(result) = self.hands_back(chain) {

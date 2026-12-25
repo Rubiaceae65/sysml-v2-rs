@@ -753,3 +753,23 @@ fn an_effect_without_a_name_has_its_type() {
     typed.sort_unstable();
     assert_eq!(typed, [("ActionUsage", "D"), ("ReferenceUsage", "Go")]);
 }
+
+/// The library keeps the constraints of the standard it is part of: what
+/// it says of itself with `that` and `self` is of features.
+#[test]
+fn the_library_breaks_no_constraint_an_expression_is_held_to() {
+    let mut ws = Workspace::new();
+    let files = ws
+        .load_dir(&sysml_corpus::library())
+        .expect("the library loads");
+    ws.resolve_all();
+    assert!(files > 0);
+    let all: Vec<usize> = (0..ws.file_count()).collect();
+    let said: Vec<String> = ws
+        .check_rules(&all)
+        .violations
+        .iter()
+        .map(|it| format!("{} {}", it.rule, ws.qualified_name_of(it.element)))
+        .collect();
+    assert_eq!(said, Vec::<String>::new());
+}

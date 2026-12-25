@@ -30,6 +30,8 @@ a reference to `p` for its value (SysML 8.2.2.21.2), and `verify r;` its
 reference subsetting. A satisfaction is no longer called after what it
 satisfies (SysML 8.3.20.4).
 
+`by that` is satisfied by the feature `that` is, as `= that` is of it.
+
 ### Two usages that name the same do not name each other
 
 `sysmlv2-semantics`
