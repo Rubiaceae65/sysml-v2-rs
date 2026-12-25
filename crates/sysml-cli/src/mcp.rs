@@ -3511,6 +3511,13 @@ fn element_named(ws: &mut Workspace, open: &[usize], name: &str) -> Result<Eleme
                     == sysml_syntax::split_qualified(name)
         })
         .collect();
+    // one that declares the name before those that are called after it:
+    // `verify r;` is called `r` and means the requirement
+    let declares = |&&it: &&ElementId| ws.model().naming_element(it) == Some(it);
+    let declared: Vec<ElementId> = found.iter().filter(declares).copied().collect();
+    if let [one] = declared[..] {
+        return Ok(one);
+    }
     match found[..] {
         [one] => Ok(one),
         [] => Err(format!(

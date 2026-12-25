@@ -533,7 +533,7 @@ impl Workspace {
                 self.resolve_satisfaction(id, &node, &mut stats);
             }
             if self.model.member_role(id) == Some(Role::Verify) {
-                self.resolve_verification(id, &node, &mut stats);
+                self.resolve_verification(id, &node);
             }
         }
         self.resolve_expression_tree(ids, &mut stats);

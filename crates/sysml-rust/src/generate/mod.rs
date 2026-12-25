@@ -662,7 +662,7 @@ fn referent_of(model: &Model, usage: ElementId) -> Option<ElementId> {
         .copied()
         .find(|&child| model.kind(child) == ElementKind::FeatureValue)?;
     let expression = model.maybe(membership, "value")?.as_id()?;
-    model.maybe(expression, "referent").and_then(Value::as_id)
+    sysml_model::feature_named(model, expression)
 }
 
 /// The trailing result expression of a calculation body, where one was

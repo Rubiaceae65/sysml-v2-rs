@@ -407,7 +407,7 @@ pub(crate) fn metadata_target(node: &SyntaxNode) -> Option<Target> {
 }
 
 pub(crate) fn relationship_parts(node: &SyntaxNode) -> Vec<(SyntaxKind, Vec<Target>)> {
-    parts_written(node, false)
+    parts_written(node, Clause::Own)
 }
 
 /// What the payload of an accept is written with: `accept s : Sig` types
@@ -415,15 +415,47 @@ pub(crate) fn relationship_parts(node: &SyntaxNode) -> Vec<(SyntaxKind, Vec<Targ
 /// with the action's own, `action a accept s : Sig;` made `a` one and
 /// left `s` typed by nothing, so `a.s.x` named nothing.
 pub(crate) fn payload_parts(node: &SyntaxNode) -> Vec<(SyntaxKind, Vec<Target>)> {
-    parts_written(node, true)
+    parts_written(node, Clause::Payload)
 }
 
-fn parts_written(node: &SyntaxNode, of_payload: bool) -> Vec<(SyntaxKind, Vec<Target>)> {
+/// What the action a transition does on its way across is written with,
+/// where the statement declares it without a name: the `Beep` of `do action
+/// : Beep` types that action.
+pub(crate) fn effect_parts(node: &SyntaxNode) -> Vec<(SyntaxKind, Vec<Target>)> {
+    parts_written(node, Clause::Effect)
+}
+
+/// Which element of a statement a clause is of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Clause {
+    /// What the statement declares.
+    Own,
+    /// What it waits for, written after its `accept`.
+    Payload,
+    /// What it does, written after its `do`.
+    Effect,
+}
+
+fn parts_written(node: &SyntaxNode, of: Clause) -> Vec<(SyntaxKind, Vec<Target>)> {
     let accepts = node
         .children_with_tokens()
         .find(|it| it.kind() == SyntaxKind::ACCEPT_KW)
         .map(|it| it.text_range().end());
-    let payload = |part: &SyntaxNode| accepts.is_some_and(|at| part.text_range().start() >= at);
+    // what a transition does is written after what it accepts: the type of
+    // `accept s : Sig do action : Beep` is the payload's to the `do`
+    let does = node
+        .children_with_tokens()
+        .skip_while(|it| it.kind() != SyntaxKind::TRANSITION_KW)
+        .find(|it| it.kind() == SyntaxKind::DO_KW)
+        .map(|it| it.text_range().start());
+    let clause = |part: &SyntaxNode| {
+        let at = part.text_range().start();
+        match () {
+            () if does.is_some_and(|from| at >= from) => Clause::Effect,
+            () if accepts.is_some_and(|from| at >= from) => Clause::Payload,
+            () => Clause::Own,
+        }
+    };
     // `connector a ::> a.x to b;` writes no `from`, so `a ::> a.x` is
     // the end it runs from -- `ConnectorEnd : Feature = ...
     // ( declaredName = NAME REFERENCES )? OwnedReferenceSubsetting` --
@@ -431,7 +463,7 @@ fn parts_written(node: &SyntaxNode, of_payload: bool) -> Vec<(SyntaxKind, Vec<Ta
     // refers to.
     let end_refers = names_an_end(node);
     node.children()
-        .filter(|part| payload(part) == of_payload)
+        .filter(|part| clause(part) == of)
         .filter_map(|part| match part.kind() {
             SyntaxKind::REFERENCES if end_refers => None,
             SyntaxKind::TYPING
@@ -586,10 +618,23 @@ pub(crate) fn adapter_target(node: &SyntaxNode) -> Option<SyntaxNode> {
     if !leads_with_adapter {
         return None;
     }
+    // `satisfy requirement q : R by p;` declares what is satisfied, and
+    // the name after `by` is of something else
+    if tokens_of(node).any(|it| it == SyntaxKind::SATISFY_KW) {
+        return operand_after(node, SyntaxKind::SATISFY_KW)
+            .filter(|it| !operand_segments(it).is_empty());
+    }
     let operand = node
         .children()
         .find(|c| matches!(c.kind(), SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR))?;
     (!operand_segments(&operand).is_empty()).then_some(operand)
+}
+
+/// The kinds of the tokens written straight under `node`.
+fn tokens_of(node: &SyntaxNode) -> impl Iterator<Item = SyntaxKind> {
+    node.children_with_tokens()
+        .filter_map(|it| it.into_token())
+        .map(|it| it.kind())
 }
 
 /// All identifier segments within a reference operand (`a.b`, `A::B.c`).

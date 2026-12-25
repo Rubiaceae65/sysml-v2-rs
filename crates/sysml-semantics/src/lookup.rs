@@ -538,7 +538,10 @@ impl Workspace {
             candidates.sort_by_key(|&member| self.in_library(member) != side);
         }
         for child in candidates {
-            if Some(child) == reach.exclude || !self.visible(child, reach.access) {
+            if Some(child) == reach.exclude
+                || self.borrows_the_name_asked_for(child)
+                || !self.visible(child, reach.access)
+            {
                 continue;
             }
             // an import is a member of the namespace but answers to no
@@ -669,6 +672,22 @@ impl Workspace {
             }
         }
         None
+    }
+    /// Whether `member` answers to a name only because it names the same as
+    /// the element the name is being looked up for: of `perform a; perform
+    /// a;` neither is the `a` the other performs. What a name is borrowed
+    /// from cannot be found by the borrowed name.
+    fn borrows_the_name_asked_for(&self, member: ElementId) -> bool {
+        let borrows = |it: ElementId| {
+            let written = self
+                .source
+                .get(&it)
+                .filter(|_| self.model.name(it).is_none());
+            written.and_then(adapter_target_segments)
+        };
+        member != self.origin
+            && self.model.owner(member) == self.model.owner(self.origin)
+            && borrows(self.origin).is_some_and(|it| borrows(member) == Some(it))
     }
     /// The members of `ns` that answer to `name`, in the order a walk
     /// of the namespace would have met them.
@@ -845,6 +864,11 @@ impl Workspace {
     /// parameter is implicitly named `result` (KerML function semantics).
     fn effective_name(&self, elem: ElementId) -> Option<String> {
         let Some(node) = self.source.get(&elem) else {
+            // what a transition does on its way across is reached as its
+            // `effect`, `t.effect`, whatever it performs
+            if sysml_model::transition_role(&self.model, elem) == Some("effect") {
+                return Some("effect".to_string());
+            }
             // A parameter the standard implies has no syntax to read.
             // `ReferenceUsage::namingFeature` -- "if this ReferenceUsage is the
             // payload parameter of a TransitionUsage, then its naming Feature is the
@@ -874,6 +898,16 @@ impl Workspace {
                     return target.segments.last().cloned();
                 }
             }
+        }
+        // `satisfy r by p;` refers to `r` and is not called after it:
+        // what names a constraint after the one it refers to is being an
+        // assumption or a requirement of another (SysML 8.3.20.4)
+        if self
+            .model
+            .kind(elem)
+            .is_a(ElementKind::SatisfyRequirementUsage)
+        {
+            return None;
         }
         // `perform providePower.generateTorque;` subsets the performed
         // feature, so the usage answers to `generateTorque` -- the same

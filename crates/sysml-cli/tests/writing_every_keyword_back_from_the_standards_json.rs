@@ -354,7 +354,7 @@ fn an_expression_is_written_from_what_it_is_when_the_document_kept_no_text_of_it
             "attribute p = (not Vehicle::flag);",
             "attribute r = all Vehicle;",
             "attribute s = (Vehicle meta Vehicle);",
-            "attribute t = -1;",
+            "attribute t = (-1);",
             "attribute u = (if Vehicle::flag ? 1 else 2);",
             "attribute w = *;",
             "attribute x = true;",

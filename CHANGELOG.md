@@ -10,6 +10,52 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### `a.b.c` keeps every step, in an expression too
+
+`sysmlv2-model`, `sysmlv2-semantics`, `sysmlv2-cli`, `sysmlv2-rust`
+
+A dotted name in an expression was a `FeatureReferenceExpression` that
+referred to `c` alone: whose `c` it is was in the model nowhere, and
+`one.b.c` and `two.b.c` were the same. It is a `FeatureChainExpression`
+(KerML 8.2.5.8.2) that hands over `a` and chains to `b.c`.
+`feature_named` answers the last step of either.
+
+### What `satisfy` and `verify` name is in the model
+
+`sysmlv2-model`, `sysmlv2-semantics`, `sysmlv2-cli`
+
+`satisfy r by p;` was a usage with two derived properties set and nothing
+they derive from. It has the reference subsetting of `r` and a subject with
+a reference to `p` for its value (SysML 8.2.2.21.2), and `verify r;` its
+reference subsetting. A satisfaction is no longer called after what it
+satisfies (SysML 8.3.20.4).
+
+### Two usages that name the same do not name each other
+
+`sysmlv2-semantics`
+
+Of `perform a; perform a;` in one body the first performed the second and
+the second the first, and two satisfactions of one requirement satisfied
+each other: an unnamed usage answers to the name it borrows, and was found
+by it. What a name is borrowed from is not found by the borrowed name.
+
+### What a transition does is what is written after its `do`
+
+`sysmlv2-model`, `sysmlv2-semantics`
+
+`do beep` was an action that declared the name `effect` and said nothing of
+`beep`. It is a `PerformActionUsage` that refers to `beep` and declares no
+name. In `accept Go do action : D` the type `D` was given to the payload; it
+types the effect.
+
+### A reference holds what its name leads to
+
+`sysmlv2-semantics`
+
+A name that leads to no feature, `= SomeDefinition`, was resolved and then
+dropped. The membership of the expression names the element, and
+`validateFeatureReferenceExpressionReferentIsFeature` can say so.
+
 ### The text kept of an expression is no element of the standard's
 
 `sysmlv2-model`, `sysmlv2-interchange`

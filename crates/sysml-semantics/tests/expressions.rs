@@ -4,6 +4,7 @@
 //! names in them are references like any other, and until they were
 //! resolved a typo in one was a model the toolchain called sound.
 
+use sysml_model::ElementKind;
 use sysml_semantics::Workspace;
 
 fn resolved(text: &str) -> Vec<String> {
@@ -587,6 +588,8 @@ fn a_metadata_access_names_the_element_it_reads() {
 #[test]
 fn no_form_of_an_expression_breaks_a_constraint() {
     let forms = [
+        "main.hold.crates.books == room",
+        "main.room > hold.room",
         "size((all Crate)->select { in crate : Crate; crate.books == room }) <= 2",
         "(all Crate)->forAll { in crate : Crate; crate.books <= room }",
         "crates.books->reduce NumericalFunctions::'+' == room",
@@ -613,8 +616,12 @@ fn no_form_of_an_expression_breaks_a_constraint() {
              \tprivate import ControlFunctions::*;\n\
              \tprivate import SequenceFunctions::size;\n\
              \tpart def Crate {{ attribute books : Natural; }}\n\
+             \tpart def Hold {{ part crates : Crate; attribute room : Natural; }}\n\
+             \tpart def Ship {{ part hold : Hold; attribute room : Natural; }}\n\
              \tpart def Dock {{\n\
              \t\tattribute room : Natural;\n\
+             \t\tpart main : Ship;\n\
+             \t\tpart hold : Hold;\n\
              \t\tpart load;\n\
              \t\tpart crates : Crate[*];\n\
              \t\tconstraint kept {{ {form} }}\n\
@@ -623,6 +630,8 @@ fn no_form_of_an_expression_breaks_a_constraint() {
              \t}}\n\
              \taction def Work {{\n\
              \t\tattribute room : Natural;\n\
+             \t\tpart main : Ship;\n\
+             \t\tpart hold : Hold;\n\
              \t\tpart load;\n\
              \t\tpart crates : Crate[*];\n\
              \t\tif {form} {{ action a; }}\n\
@@ -639,4 +648,108 @@ fn no_form_of_an_expression_breaks_a_constraint() {
         let said: Vec<&str> = violations.iter().map(|it| it.rule).collect();
         assert_eq!(said, Vec::<&str>::new(), "{form}");
     }
+}
+
+/// `a.b.c` says which `c`: it hands over `a` and chains to `b.c`, in the
+/// same way wherever an expression is written.
+#[test]
+fn a_dotted_name_keeps_every_step() {
+    let mut ws = Workspace::new();
+    ws.add_file(
+        "m.sysml",
+        "part def C { attribute n; } part def B { part c : C; } part def A { part b : B; }\n\
+         part one : A; part two : A;\n\
+         part x { attribute p = one.b.c.n; attribute q = two.b; }\n\
+         requirement r; part y { satisfy r by one.b; satisfy r by two; verify r; }\n",
+    );
+    ws.resolve_all();
+    assert!(ws.unresolved().is_empty(), "{:?}", ws.unresolved());
+    let model = ws.model();
+    let name = |id| model.name(id).unwrap().to_string();
+    let named = |of: &str| model.ids().find(|&it| model.name(it) == Some(of)).unwrap();
+    let value = |of| {
+        let value = model.owned(of).iter().copied();
+        let mut value = value.filter(|&it| model.kind(it) == ElementKind::FeatureValue);
+        model
+            .maybe(value.next().unwrap(), "value")
+            .unwrap()
+            .as_id()
+            .unwrap()
+    };
+    for (of, first, steps) in [("p", "one", vec!["b", "c", "n"]), ("q", "two", vec!["b"])] {
+        let chain = value(named(of));
+        assert_eq!(model.kind(chain), ElementKind::FeatureChainExpression);
+        let argument = model.owned(chain)[0];
+        let from = sysml_model::feature_named(model, value(argument)).unwrap();
+        assert_eq!(name(from), first);
+        let to = sysml_model::chained_to(model, chain).unwrap();
+        assert_eq!(to.into_iter().map(name).collect::<Vec<_>>(), steps);
+    }
+    // each satisfaction refers to the requirement and not to the other
+    // one, and says by its subject what satisfies it
+    let of = |kind| model.ids().filter(move |&it| model.kind(it) == kind);
+    let satisfied: Vec<(String, String)> = of(ElementKind::SatisfyRequirementUsage)
+        .map(|it| {
+            let owned = model.owned(it);
+            let refers = owned
+                .iter()
+                .find_map(|&it| model.referenced_feature(it))
+                .unwrap();
+            let subject = owned.iter().copied();
+            let mut subject = subject.filter(|&it| model.kind(it) == ElementKind::ReferenceUsage);
+            let by = value(subject.next().unwrap());
+            (
+                name(refers),
+                name(sysml_model::feature_named(model, by).unwrap()),
+            )
+        })
+        .collect();
+    let pair = |one: &str, other: &str| (one.to_string(), other.to_string());
+    assert_eq!(satisfied, [pair("r", "b"), pair("r", "two")]);
+}
+
+/// What a name is borrowed from is not found by the borrowed name: of two
+/// usages that name the same, neither is what the other names.
+#[test]
+fn two_usages_that_refer_to_one_do_not_refer_to_each_other() {
+    let mut ws = Workspace::new();
+    ws.add_file(
+        "m.sysml",
+        "action s; part x { perform s; perform s; event s; event s; }\n",
+    );
+    ws.resolve_all();
+    let model = ws.model();
+    let s = model.ids().find(|&it| model.name(it) == Some("s")).unwrap();
+    let referred: Vec<_> = model
+        .ids()
+        .filter_map(|it| model.referenced_feature(it))
+        .collect();
+    assert_eq!(referred, [s, s, s, s]);
+}
+
+/// A transition's inline effect has the type written for it, and its
+/// trigger's payload has its own alone.
+#[test]
+fn an_effect_without_a_name_has_its_type() {
+    let mut ws = Workspace::new();
+    ws.add_file(
+        "m.sysml",
+        "item def Go; action def D; state def L { state a; state b;\n\
+         transition t first a accept Go do action : D then b; }\n",
+    );
+    ws.resolve_all();
+    let model = ws.model();
+    let mut typed: Vec<_> = model
+        .ids()
+        .filter(|&it| model.kind(it) == ElementKind::FeatureTyping)
+        .map(|it| {
+            let ty = model.maybe(it, "type").unwrap().as_id().unwrap();
+            (
+                model.kind(model.owner(it).unwrap()).name(),
+                model.name(ty).unwrap(),
+            )
+        })
+        .collect();
+    typed.sort_unstable();
+    assert_eq!(typed, [("ActionUsage", "D"), ("ReferenceUsage", "Go")]);
 }

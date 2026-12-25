@@ -156,7 +156,14 @@ fn declarations_are_written_back_as_they_were_declared_in_both_modes() {
         said(&w, "part z [*];");
         said(&w, "part w [3];");
         said(&w, "part x [2..4];");
-        said(&w, "attribute f = (items).n;");
+        // parentheses round a name are no expression of their own
+        said(
+            &w,
+            match kept {
+                true => "attribute f = (items).n;",
+                false => "attribute f = items.n;",
+            },
+        );
         said(&w, "metadata Safety about car;");
         said(&w, "attribute s = new Car();");
         said(&w, "attribute t = Car.metadata;");
@@ -523,15 +530,10 @@ fn text_kept_in_a_language_that_is_not_the_notation_is_not_used() {
             doc[it]["language"] = json!("ocl");
         }
     });
-    // the expression is written from what it is, and the exposure that
-    // has no other way of being said is left out
+    // every expression is written from what it is, a filter too
     said(&w, "attribute m = (1 + 2);");
-    assert!(
-        w.unwritten
-            .contains(&("NamespaceExpose".to_string(), "vw".to_string())),
-        "{:?}",
-        w.unwritten
-    );
+    said(&w, "expose Q::*[@Safety];");
+    assert!(w.unwritten.is_empty(), "{:?}", w.unwritten);
 }
 
 #[test]

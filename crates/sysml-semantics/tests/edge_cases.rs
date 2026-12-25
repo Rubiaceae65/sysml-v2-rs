@@ -617,13 +617,15 @@ fn a_transition_owns_the_effect_it_declares() {
 ",
     )]);
     let model = ws.model();
-    // `do beep` declares nothing: what the transition does is an action
-    // of its own, which the library calls `effect`
+    // `do beep` declares nothing, no name either: what the transition
+    // does is an action of its own that performs `beep`
     let made: Vec<_> = model
         .ids()
-        .filter(|&id| model.name(id) == Some("effect"))
+        .filter(|&id| model.kind(id) == ElementKind::PerformActionUsage)
         .collect();
     assert_eq!(made.len(), 1);
+    assert_eq!(model.name(made[0]), None);
+    assert_eq!(model.effective_name(made[0]), Some("beep"));
     assert_eq!(
         model.kind(model.owner(made[0]).unwrap()),
         ElementKind::TransitionUsage
@@ -749,7 +751,7 @@ fn a_transition_feature_redefines_the_library_one() {
     );
     // `t.effect` is still what the transition does on its way across
     let own_effect = one(performs, "effectAction");
-    assert_eq!(model.name(own_effect), Some("effect"));
+    assert_eq!(model.name(own_effect), None);
     let reached: Vec<_> = ws
         .references()
         .iter()
@@ -2790,7 +2792,7 @@ fn what_a_send_an_accept_and_an_assign_name_is_looked_up() {
             .copied()
             .find(|&child| model.kind(child) == ElementKind::FeatureValue)?;
         let expression = model.maybe(value, "value")?.as_id()?;
-        let referent = model.maybe(expression, "referent")?.as_id()?;
+        let referent = sysml_model::feature_named(model, expression)?;
         model.name(referent).map(str::to_string)
     };
 

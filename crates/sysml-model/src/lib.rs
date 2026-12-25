@@ -370,6 +370,35 @@ pub fn expression_text(model: &Model, expression: ElementId) -> Option<String> {
     })
 }
 
+/// The feature an expression is a name of: what `x` refers to, and for
+/// `a.b.c` what the chain ends at. Nothing for any other expression.
+pub fn feature_named(model: &Model, expression: ElementId) -> Option<ElementId> {
+    if let Some(referent) = model.maybe(expression, "referent").and_then(Value::as_id) {
+        return Some(match model.maybe(referent, "chainingFeature") {
+            Some(Value::RefList(steps)) => *steps.last()?,
+            _ => referent,
+        });
+    }
+    if model.kind(expression) != ElementKind::FeatureChainExpression {
+        return None;
+    }
+    chained_to(model, expression)?.last().copied()
+}
+
+/// What a chain expression chains to, step by step: the `b` and the `c` of
+/// `a.b.c`.
+pub fn chained_to(model: &Model, expression: ElementId) -> Option<Vec<ElementId>> {
+    model.owned(expression).iter().find_map(|&it| {
+        if model.kind(it) == ElementKind::Membership {
+            return Some(vec![model.maybe(it, "memberElement")?.as_id()?]);
+        }
+        match model.maybe(it, "chainingFeature") {
+            Some(Value::RefList(steps)) if model.owning_member(it) => Some(steps.clone()),
+            _ => None,
+        }
+    })
+}
+
 /// The expression an action node is handed as `parameter`: the parameter
 /// itself for what an `if` or a `while` asks, and its value for what a
 /// `for` runs over. Nothing for a body, or for the empty parameter of a
@@ -1129,10 +1158,14 @@ impl Model {
                 at = last;
                 continue;
             }
+            // `satisfy r by p;` refers to `r` and is not called after it: of
+            // the constraints, those another requires or assumes are
+            // (`ConstraintUsage::namingFeature()`, SysML 8.3.20.4)
+            let refers_only = self.kind(at).is_a(ElementKind::SatisfyRequirementUsage);
             at = self.owned(at).iter().find_map(|&rel| {
                 let target = match self.kind(rel) {
                     ElementKind::Redefinition => "redefinedFeature",
-                    ElementKind::ReferenceSubsetting => "referencedFeature",
+                    ElementKind::ReferenceSubsetting if !refers_only => "referencedFeature",
                     _ => return None,
                 };
                 self.maybe(rel, target).and_then(Value::as_id)

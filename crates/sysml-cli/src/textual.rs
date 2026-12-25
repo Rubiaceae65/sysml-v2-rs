@@ -1868,7 +1868,8 @@ impl Writer<'_> {
         let (Some(variable), [sequence, body]) = (variable, parameters.as_slice()) else {
             return false;
         };
-        let Some(sequence) = self.expr(*sequence) else {
+        let sequence = sysml_model::handed_expression(model, *sequence);
+        let Some(sequence) = sequence.and_then(|it| self.expr(it)) else {
             return false;
         };
         let mut declared = model
@@ -2225,6 +2226,20 @@ impl Writer<'_> {
             .collect()
     }
 
+    /// The type a classification names, `x istype T`: that of the feature
+    /// it holds for it, a parameter without a value or what a cast comes
+    /// to -- or in a document written before there was one, the member it
+    /// names.
+    fn classified_by(&self, expr: ElementId) -> Option<ElementId> {
+        let model = self.model;
+        let held = model.owned(expr).iter().copied();
+        held.filter(|&it| model.kind(it) == K::Feature && self.value_of(it).is_none())
+            .flat_map(|it| model.owned(it).iter().copied())
+            .filter(|&it| model.kind(it) == K::FeatureTyping && !model.flag(it, "isImplied"))
+            .find_map(|it| model.maybe(it, "type")?.as_id())
+            .or_else(|| self.named_in(expr).first().copied())
+    }
+
     /// An expression written from what it is, for a document that does
     /// not keep its text. Every operation is parenthesised: the notation's
     /// precedence is not something to get wrong, and parentheses add
@@ -2255,6 +2270,10 @@ impl Writer<'_> {
                     })?;
                     return self.expr(held);
                 };
+                // `{ in x; x > 1 }` refers to the expression it holds too
+                if model.owner(referent) == Some(expr) {
+                    return self.expr(referent);
+                }
                 // a parameter of the body an expression is in is named as
                 // it is declared, and has no qualified name to be named by
                 let local = model.owner(referent).is_some_and(|owner| {
@@ -2291,11 +2310,17 @@ impl Writer<'_> {
             }
             K::FeatureChainExpression => {
                 let [from]: [String; 1] = arguments()?.try_into().ok()?;
-                let to = self.named_in(expr).last().copied()?;
-                Some(format!(
-                    "({from}).{}",
-                    sysml_syntax::quote(&self.simple_name(to)?)
-                ))
+                let steps = sysml_model::chained_to(model, expr)?
+                    .into_iter()
+                    .map(|it| Some(sysml_syntax::quote(&self.simple_name(it)?).to_string()))
+                    .collect::<Option<Vec<String>>>()?
+                    .join(".");
+                // a chain from a name is a name with dots in it
+                let of = self.arguments(expr).first().copied()?;
+                Some(match model.kind(of) {
+                    K::FeatureReferenceExpression => format!("{from}.{steps}"),
+                    _ => format!("({from}).{steps}"),
+                })
             }
             K::SelectExpression | K::CollectExpression => {
                 let [from, body]: [String; 2] = arguments()?.try_into().ok()?;
@@ -2311,13 +2336,22 @@ impl Writer<'_> {
             }
             K::OperatorExpression => {
                 let operator = model.maybe(expr, "operator").and_then(Value::as_str)?;
-                let handed = arguments()?;
+                let mut handed = arguments()?;
+                // `P meta T` and `P @@ T` name `P` itself, which is what
+                // `P.metadata` says anywhere else
+                if matches!(operator, "meta" | "@@") {
+                    if let Some(&of) = self.arguments(expr).first() {
+                        if model.kind(of) == K::MetadataAccessExpression {
+                            handed[0] = self.name_of(*self.named_in(of).first()?)?;
+                        }
+                    }
+                }
                 let classifies = matches!(
                     operator,
                     "as" | "meta" | "istype" | "hastype" | "@" | "@@" | "all"
                 );
                 if classifies {
-                    let ty = self.name_of(*self.named_in(expr).first()?)?;
+                    let ty = self.name_of(self.classified_by(expr)?)?;
                     return match handed.as_slice() {
                         [] => Some(format!("{operator}{}{ty}", spacer(operator))),
                         [of] => Some(format!("({of} {operator} {ty})")),

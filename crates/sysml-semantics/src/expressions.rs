@@ -64,6 +64,7 @@ impl Workspace {
                 self.refers_where_it_is_written(elem);
                 continue;
             }
+            self.chains_by_name(elem);
             // `P meta T` names the element `P` is, whatever it is
             if self.model.kind(elem) == ElementKind::MetadataAccessExpression
                 && node.kind() != SyntaxKind::METADATA_ACCESS_EXPR
@@ -196,6 +197,62 @@ impl Workspace {
         }
         self.refers_to(reference, target);
     }
+    /// What `a.b.c` chains to: the steps after the first, each looked up
+    /// with the whole of what is in front of it. `a` is a reference of its
+    /// own, and the names were recorded with those of the expression this
+    /// is in. Does nothing for a chain from anything but a name.
+    fn chains_by_name(&mut self, chain: ElementId) {
+        let Some(node) = self
+            .source
+            .get(&chain)
+            .filter(|_| self.model.kind(chain) == ElementKind::FeatureChainExpression)
+            .filter(|it| sysml_syntax::is_name_chain(it))
+            .cloned()
+        else {
+            return;
+        };
+        let (segments, steps) = (operand_segments(&node), operand_chain_steps(&node));
+        let Some(target) = self.resolve_operand(chain, &segments) else {
+            return;
+        };
+        let reached = self.chain_steps(chain, &segments, &steps);
+        self.leads_through(chain, &reached[1.min(reached.len())..], target);
+        if let Some(result) = self.hands_back(chain) {
+            self.reified(
+                result,
+                ElementKind::Subsetting,
+                &[
+                    ("subsettingFeature", Value::Ref(result)),
+                    ("subsettedFeature", Value::Ref(target)),
+                    ("isImplied", Value::Bool(true)),
+                ],
+            );
+            self.model
+                .set(result, "isImpliedIncluded", Value::Bool(true));
+            self.supertypes.remove(&result);
+        }
+    }
+    /// Fill in what the builder stood under `holder` for a name to lead to:
+    /// the one feature, or the chain of those it goes through.
+    pub(crate) fn leads_through(
+        &mut self,
+        holder: ElementId,
+        steps: &[ElementId],
+        target: ElementId,
+    ) {
+        let owned = self.model.owned(holder).to_vec();
+        for child in owned {
+            if self.model.kind(child) == ElementKind::Membership {
+                self.try_set(child, "memberElement", Value::Ref(target));
+                return;
+            }
+            if self.model.kind(child) == ElementKind::Feature && self.model.owning_member(child) {
+                self.try_set(child, "chainingFeature", Value::RefList(steps.to_vec()));
+                self.chainings(child, steps.to_vec());
+                return;
+            }
+        }
+    }
     /// The element a name in front of `meta` or `@@` is the name of.
     fn names_the_element(&mut self, access: ElementId, node: &SyntaxNode) {
         let Some(target) = self.resolve_operand(access, &operand_segments(node)) else {
@@ -248,6 +305,7 @@ impl Workspace {
         if self.model.kind(sequence) == ElementKind::FeatureReferenceExpression {
             self.refers_where_it_is_written(sequence);
         }
+        self.chains_by_name(sequence);
         let theirs = self.hands_back(sequence)?;
         let collection = self.named_globally("Collections::Collection");
         if collection.is_some_and(|it| self.reaches(theirs, it)) {
@@ -697,12 +755,7 @@ impl Workspace {
         node: &SyntaxNode,
         stats: &mut ResolveStats,
     ) {
-        let handled = self
-            .model
-            .kind(id)
-            .is_a(ElementKind::SatisfyRequirementUsage)
-            || self.model.member_role(id) == Some(sysml_model::Role::Verify);
-        let Some(operand) = crate::syntax::adapter_target(node).filter(|_| !handled) else {
+        let Some(operand) = crate::syntax::adapter_target(node) else {
             return;
         };
         let file = self.file_of(id);

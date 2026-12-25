@@ -163,8 +163,7 @@ fn bracket_factor(model: &Model, unit: ElementId) -> Option<f64> {
     if model.kind(unit).is_a(ElementKind::LiteralExpression) {
         return None;
     }
-    if model.kind(unit) == ElementKind::FeatureReferenceExpression {
-        let named = referent(model, unit)?;
+    if let Some(named) = referent(model, unit) {
         let kinds: Vec<&str> = model
             .types_of(named)
             .filter_map(|ty| model.name(ty))
@@ -188,7 +187,7 @@ fn number(model: &Model, expression: ElementId, seen: &mut Vec<ElementId>) -> Op
         _ => {}
     }
     match model.kind(expression) {
-        ElementKind::FeatureReferenceExpression => {
+        ElementKind::FeatureReferenceExpression | ElementKind::FeatureChainExpression => {
             unit_factor(model, referent(model, expression)?, seen)
         }
         ElementKind::OperatorExpression => {
@@ -312,7 +311,7 @@ fn value_of(model: &Model, feature: ElementId) -> Option<ElementId> {
 }
 
 fn referent(model: &Model, expression: ElementId) -> Option<ElementId> {
-    model.maybe(expression, "referent").and_then(Value::as_id)
+    sysml_model::feature_named(model, expression)
 }
 
 /// What an operator expression hands over, in order: each operand is a

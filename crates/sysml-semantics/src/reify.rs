@@ -203,7 +203,7 @@ impl Workspace {
         relationship
     }
     /// What each step of a dotted operand resolved to, from `scope`.
-    fn chain_steps(
+    pub(crate) fn chain_steps(
         &mut self,
         scope: ElementId,
         segments: &[String],
@@ -233,7 +233,7 @@ impl Workspace {
     /// Give `feature` a `FeatureChaining` for each step of `chain`, which
     /// it owns: `ownedFeatureChaining` is what `chainingFeature` is derived
     /// from. Taken again on a later pass rather than made twice.
-    fn chainings(&mut self, feature: ElementId, chain: Vec<ElementId>) {
+    pub(crate) fn chainings(&mut self, feature: ElementId, chain: Vec<ElementId>) {
         for step in chain {
             self.reified(
                 feature,
@@ -757,6 +757,7 @@ impl Workspace {
                 };
                 if let Some(window) = sysml_model::clause(node, opens) {
                     for action in carried {
+                        self.performs_what_it_names(id, action, node, opens);
                         self.resolve_arguments_in(action, node, window, stats);
                     }
                 }
@@ -764,6 +765,30 @@ impl Workspace {
             return;
         }
         self.resolve_arguments_in(id, node, node.text_range(), stats);
+    }
+    /// The action `do beep` performs on the way across a transition. The
+    /// name is looked up and recorded with those of the transition.
+    fn performs_what_it_names(
+        &mut self,
+        transition: ElementId,
+        action: ElementId,
+        node: &SyntaxNode,
+        opens: SyntaxKind,
+    ) {
+        if opens != SyntaxKind::DO_KW
+            || self.model.kind(action) != ElementKind::PerformActionUsage
+            || self.source.contains_key(&action)
+        {
+            return;
+        }
+        let Some(operand) = operand_after(node, opens) else {
+            return;
+        };
+        let (segments, steps) = (operand_segments(&operand), operand_chain_steps(&operand));
+        if let Some(target) = self.resolve_from(transition, &segments) {
+            let written = (segments.as_slice(), steps.as_slice());
+            self.reify_through(action, false, SyntaxKind::REFERENCES, written, target);
+        }
     }
     /// What an action is handed by the clauses written within `window`.
     fn resolve_arguments_in(
@@ -866,11 +891,13 @@ impl Workspace {
             .iter()
             .copied()
             .find(|&child| self.model.kind(child).is_a(ElementKind::Membership));
-        if let Some(membership) =
-            standing.filter(|_| self.model.kind(target).is_a(ElementKind::Feature))
-        {
+        if let Some(membership) = standing {
+            // whatever it is: that a reference is to a feature is a law of
+            // the model and nothing a reader may leave out for
             self.try_set(membership, "memberElement", Value::Ref(target));
-            self.results_in_what_it_names(reference, target);
+            if self.model.kind(target).is_a(ElementKind::Feature) {
+                self.results_in_what_it_names(reference, target);
+            }
         }
     }
     /// What a feature reference comes to is what it names.
@@ -1121,6 +1148,12 @@ impl Workspace {
             }
             return;
         }
+        // `do action : Beep` types what the transition does
+        if let Some(Value::RefList(effects)) = self.model.maybe(transition, "effectAction") {
+            if let Some(&effect) = effects.first() {
+                self.type_where_written(transition, effect, effect_parts(node), stats);
+            }
+        }
         let declared = match self.model.maybe(transition, "triggerAction") {
             Some(Value::RefList(triggers)) => triggers.first().copied(),
             // `accept cl : CallGiveItems do action { ... }` is an accept
@@ -1214,6 +1247,14 @@ impl Workspace {
                 }
                 continue;
             };
+            // the name after `satisfy` is looked up with every other a
+            // usage refers to by, and what it reached is what it subsets
+            if property == "satisfiedRequirement" {
+                if let Some(target) = self.referred_to(id) {
+                    self.try_set(id, property, Value::Ref(target));
+                }
+                continue;
+            }
             let segments = operand_segments(&operand);
             let range = operand.text_range();
             match self.resolve_operand(id, &segments) {
@@ -1221,6 +1262,7 @@ impl Workspace {
                     stats.resolved += 1;
                     self.record(id, file, range, range, &operand_ranges(&operand), target);
                     self.try_set(id, property, Value::Ref(target));
+                    self.satisfied_by(id, &operand, &segments, target);
                 }
                 None => {
                     self.record_miss(file, range, &segments, stats);
@@ -1235,24 +1277,13 @@ impl Workspace {
     /// `verifiedRequirement` is the case's own property. Recording it
     /// there is what lets a reader of the model ask what verifies a
     /// requirement without walking back down through the objective.
-    pub(crate) fn resolve_verification(
-        &mut self,
-        id: ElementId,
-        node: &SyntaxNode,
-        stats: &mut ResolveStats,
-    ) {
-        let Some(operand) = operand_after(node, SyntaxKind::VERIFY_KW) else {
+    pub(crate) fn resolve_verification(&mut self, id: ElementId, node: &SyntaxNode) {
+        if operand_after(node, SyntaxKind::VERIFY_KW).is_none() {
+            return;
+        }
+        let Some(target) = self.referred_to(id) else {
             return;
         };
-        let file = self.file_of(id);
-        let segments = operand_segments(&operand);
-        let range = operand.text_range();
-        let Some(target) = self.resolve_operand(id, &segments) else {
-            self.record_miss(file, range, &segments, stats);
-            return;
-        };
-        stats.resolved += 1;
-        self.record(id, file, range, range, &operand_ranges(&operand), target);
 
         let mut scope = self.model.owner(id);
         while let Some(current) = scope {
@@ -1272,6 +1303,46 @@ impl Workspace {
             }
             scope = self.model.owner(current);
         }
+    }
+    /// The feature a usage refers to: what its reference subsetting names,
+    /// and for a chain what that ends at.
+    fn referred_to(&self, usage: ElementId) -> Option<ElementId> {
+        let subsetting = self
+            .model
+            .owned(usage)
+            .iter()
+            .copied()
+            .find(|&it| self.model.kind(it) == ElementKind::ReferenceSubsetting)?;
+        let named = self.model.maybe(subsetting, "referencedFeature")?.as_id()?;
+        Some(match self.model.maybe(named, "chainingFeature") {
+            Some(Value::RefList(steps)) => *steps.last()?,
+            _ => named,
+        })
+    }
+    /// Put what satisfies a requirement in the reference the builder gave
+    /// the subject of the satisfaction for its value.
+    fn satisfied_by(
+        &mut self,
+        id: ElementId,
+        operand: &SyntaxNode,
+        segments: &[String],
+        target: ElementId,
+    ) {
+        let owned = self.model.owned(id).iter().copied();
+        let subject = owned
+            .filter(|&it| self.model.member_role(it) == Some(sysml_model::Role::Subject))
+            .find_map(|it| self.reference_expression(it));
+        let Some(reference) = subject else {
+            return;
+        };
+        let steps = self.chain_steps(id, segments, &operand_chain_steps(operand));
+        self.leads_through(reference, &steps, target);
+        let chain = self.model.owned(reference).iter().copied();
+        let chain = chain
+            .filter(|&it| self.model.owning_member(it))
+            .find(|&it| self.model.kind(it) == ElementKind::Feature);
+        self.try_set(reference, "referent", Value::Ref(chain.unwrap_or(target)));
+        self.results_in_what_it_names(reference, target);
     }
     pub(crate) fn try_set(&mut self, id: ElementId, prop: &str, value: Value) {
         if self.model.kind(id).feature(prop).is_some() {

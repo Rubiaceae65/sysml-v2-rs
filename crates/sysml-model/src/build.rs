@@ -287,6 +287,9 @@ fn build_node(
     if scope_has(node, NOT_KW) && kind.feature("isNegated").is_some() {
         model.set(id, "isNegated", Value::Bool(true));
     }
+    if kind.is_a(ElementKind::SatisfyRequirementUsage) {
+        reify_satisfier(model, node, id);
+    }
     // `inv false { ... }` says the invariant never holds: `Invariant =
     // ... 'inv' ( 'true' | isNegated ?= 'false' )? ...`. Only the word
     // straight under the declaration says so; a `false` in its result is
@@ -1093,6 +1096,22 @@ fn value_expression(
     // that. Name resolution fills in the `referent`, which is how a
     // reader of the model can follow the name to what it stands for
     // without resolving it again.
+    // `FeatureChainExpression = NonFeatureChainPrimaryArgumentMember '.'
+    // FeatureChainMember`: `a.b.c` hands over the reference to `a` and
+    // chains to `b.c`. Held as a reference to `c` alone, whose `c` it is
+    // was in the model nowhere.
+    if let Some((first, steps)) = chain_written(written) {
+        let expression = model.create(ElementKind::FeatureChainExpression);
+        model.add_owned(membership, expression);
+        built.source.push((expression, written.clone()));
+        built.expressions.push(expression);
+        model.set(expression, "operator", Value::String(".".to_string()));
+        hands_over(model, expression, None, &first, Some("in"), built);
+        results_in(model, expression);
+        chains_through(model, expression, steps);
+        represent_textually(model, expression, written.text().to_string().trim());
+        return expression;
+    }
     if sysml_syntax::is_name_chain(written) {
         let expression = model.create(ElementKind::FeatureReferenceExpression);
         model.add_owned(membership, expression);
@@ -1572,6 +1591,67 @@ fn refers_to_a_function(
     results_in(model, expression);
     represent_textually(model, expression, written.text().to_string().trim());
     expression
+}
+
+/// What a name with dots in it is written with: the name in front of the
+/// first dot, and how many follow. Nothing for anything else.
+fn chain_written(written: &SyntaxNode) -> Option<(SyntaxNode, usize)> {
+    if written.kind() != SyntaxKind::PATH_EXPR || !sysml_syntax::is_name_chain(written) {
+        return None;
+    }
+    let paths = std::iter::successors(Some(written.clone()), |it| it.children().next());
+    let steps = paths
+        .clone()
+        .take_while(|it| it.kind() == SyntaxKind::PATH_EXPR);
+    let first = paths
+        .skip_while(|it| it.kind() == SyntaxKind::PATH_EXPR)
+        .next()?;
+    Some((first, steps.count()))
+}
+
+/// Stand what a chain of `steps` names leads to under `holder`, for name
+/// resolution to fill in: `FeatureChainMember : Membership =
+/// FeatureReferenceMember | OwnedFeatureChainMember` (KerML 8.2.5.8.2), a
+/// name for one step and a feature with the steps for more.
+fn chains_through(model: &mut Model, holder: ElementId, steps: usize) {
+    if steps < 2 {
+        let named = model.create(ElementKind::Membership);
+        model.add_owned(holder, named);
+        return;
+    }
+    let chain = model.create(ElementKind::Feature);
+    model.add_owned(holder, chain);
+    // a member of the expression and no feature of it
+    model.set_owning_member(chain);
+}
+
+/// What `satisfy r by p;` says satisfies the requirement: `SatisfactionSubjectMember
+/// : SubjectMembership`, whose `SatisfactionParameter : ReferenceUsage` has
+/// a reference to `p` for its value (SysML 8.2.2.21.2). Name resolution
+/// fills in what the reference leads to.
+fn reify_satisfier(model: &mut Model, node: &SyntaxNode, id: ElementId) {
+    let Some(written) = operand_after_in(node, SyntaxKind::BY_KW, node.text_range()) else {
+        return;
+    };
+    let subject = model.create(ElementKind::ReferenceUsage);
+    model.add_owned(id, subject);
+    model.set_member_role(subject, Role::Subject);
+    model.set(subject, "direction", Value::EnumLit("in"));
+    let value = model.create(ElementKind::FeatureValue);
+    model.add_owned(subject, value);
+    model.set(value, "featureWithValue", Value::Ref(subject));
+    let expression = model.create(ElementKind::FeatureReferenceExpression);
+    model.add_owned(value, expression);
+    model.set(value, "value", Value::Ref(expression));
+    // `SatisfactionReferenceExpression = FeatureChainMember`: the one
+    // reference that is written with dots and is no chain expression
+    chains_through(
+        model,
+        expression,
+        chain_written(&written).map_or(1, |(_, steps)| steps + 1),
+    );
+    results_in(model, expression);
+    represent_textually(model, expression, written.text().to_string().trim());
 }
 
 /// Stand a `Membership` on a feature reference expression for what it will
@@ -2165,14 +2245,18 @@ fn reify_effect(model: &mut Model, node: &SyntaxNode, transition: ElementId, bui
     if !after_do || node.children().any(|child| declares_effect(&child)) {
         return;
     }
-    let kind = if sends {
-        ElementKind::SendActionUsage
-    } else {
-        ElementKind::ActionUsage
+    // `do beep` performs the action it names: `TransitionPerformActionUsage
+    // : PerformActionUsage` (SysML 8.2.2.18.3). It declares no name; what
+    // it is called it is called after what it performs or redefines.
+    let performs = node_after(node, SyntaxKind::DO_KW)
+        .is_some_and(|it| matches!(it.kind(), SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR));
+    let kind = match (sends, performs) {
+        (true, _) => ElementKind::SendActionUsage,
+        (false, true) => ElementKind::PerformActionUsage,
+        (false, false) => ElementKind::ActionUsage,
     };
     let effect = model.create(kind);
     model.add_owned(transition, effect);
-    model.set(effect, "declaredName", Value::String("effect".to_string()));
     model.set(transition, "effectAction", Value::RefList(vec![effect]));
     // `do send 1 to p` is a send action like any other, and
     // `validateSendActionParameters` counts the three parameters it is
