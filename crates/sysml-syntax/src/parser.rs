@@ -411,8 +411,25 @@ impl Parser<'_> {
     /// The name after `accept` is that type unless what follows it
     /// declares it as the payload's name.
     fn opt_accepted_type(&mut self) {
+        // `accept K [3];` waits for three `K`s: `PayloadFeature = ... |
+        // OwnedFeatureTyping OwnedMultiplicity?`. Only where what is counted
+        // is specialized behind the brackets, `accept s [3] : K;`, is the
+        // name the payload's: `MultiplicityPart FeatureSpecialization+`.
+        let mut after = 1;
+        if self.nth(after) == L_BRACKET {
+            while !matches!(
+                self.nth(after),
+                R_BRACKET | SEMICOLON | L_BRACE | R_BRACE | EOF
+            ) {
+                after += 1;
+            }
+            after += 1;
+            while matches!(self.nth(after), ORDERED_KW | NONUNIQUE_KW) {
+                after += 1;
+            }
+        }
         let names_the_payload = matches!(
-            self.nth(1),
+            self.nth(after),
             COLON
                 | TYPED_KW
                 | DEFINED_KW
@@ -427,7 +444,6 @@ impl Parser<'_> {
                 | EQ
                 | COLON_EQ
                 | DEFAULT_KW
-                | L_BRACKET
                 | DOT
                 // `accept sig after 10[s]` names the payload a trigger
                 // gives a value: `Identification ... TriggerValuePart`
@@ -903,6 +919,19 @@ impl Parser<'_> {
         // user-defined keywords the model declares come after it, so
         // `actor #safetyEngineer a;` is a member of a requirement.
         self.opt_prefix_metadata();
+        // `return ref result[0..*] { ... }`: what stands between the keyword
+        // and the name says how the usage is, `RefPrefix`, and the name is
+        // the one it declares. Read as a reference, it was the name of
+        // nothing and the usage had none.
+        let mut ahead = 0;
+        while self.nth(ahead).is_modifier_kw() {
+            ahead += 1;
+        }
+        if ahead > 0 && self.nth_is_name(ahead) {
+            while self.current().is_modifier_kw() {
+                self.bump();
+            }
+        }
         self.opt_short_name();
         let before = self.pos;
         self.opt_decl_name();

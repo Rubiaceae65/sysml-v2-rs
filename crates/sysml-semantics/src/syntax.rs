@@ -430,7 +430,8 @@ pub(crate) fn effect_parts(node: &SyntaxNode) -> Vec<(SyntaxKind, Vec<Target>)> 
 enum Clause {
     /// What the statement declares.
     Own,
-    /// What it waits for, written after its `accept`.
+    /// What it waits for, written after its `accept`, or the variable of a
+    /// loop, after its `for`.
     Payload,
     /// What it does, written after its `do`.
     Effect,
@@ -439,7 +440,7 @@ enum Clause {
 fn parts_written(node: &SyntaxNode, of: Clause) -> Vec<(SyntaxKind, Vec<Target>)> {
     let accepts = node
         .children_with_tokens()
-        .find(|it| it.kind() == SyntaxKind::ACCEPT_KW)
+        .find(|it| matches!(it.kind(), SyntaxKind::ACCEPT_KW | SyntaxKind::FOR_KW))
         .map(|it| it.text_range().end());
     // what a transition does is written after what it accepts: the type of
     // `accept s : Sig do action : Beep` is the payload's to the `do`

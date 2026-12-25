@@ -1221,7 +1221,7 @@ impl Workspace {
         // first feature the loop owns and has no syntax of its own
         if self.model.kind(transition) == ElementKind::ForLoopActionUsage {
             if let Some(variable) = self.model.owned(transition).first().copied() {
-                self.relate(variable, transition, false, relationship_parts(node), stats);
+                self.relate(variable, transition, false, payload_parts(node), stats);
             }
             return;
         }

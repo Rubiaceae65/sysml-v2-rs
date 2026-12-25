@@ -10,6 +10,20 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### What a statement counts it counts of what it writes it of
+
+`sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
+
+`action a accept got : K [2];` made the action happen twice and said
+nothing of how many `K` it waits for; `ordered` and `nonunique` went the
+same way, and so did those of a loop variable and of what a transition
+accepts. Each is the payload's or the variable's now (`PayloadFeature`),
+and what stands before the `accept` or the `for` stays the action's.
+`accept K [3];` waits for three `K`: `K` was taken for a name.
+`action x for n : K in ks` types `n`, and no longer `x` as well. And
+`return ref r : K;` declares `r`, where it declared something without a
+name.
+
 ### What a statement declares relates to what it says
 
 `sysmlv2-semantics`

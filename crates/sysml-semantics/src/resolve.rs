@@ -246,10 +246,7 @@ impl Workspace {
                 // `transition u :> t first a then b;` and `entry action :>> begins
                 // accept s : Sig;` declare what they are as any usage does:
                 // `TransitionUsage = 'transition' ( UsageDeclaration 'first' )?`.
-                // What a `for` writes there is its variable's.
-                if self.model.kind(id) != ElementKind::ForLoopActionUsage {
-                    self.relate(id, id, false, relationship_parts(&node), &mut stats);
-                }
+                self.relate(id, id, false, relationship_parts(&node), &mut stats);
                 self.resolve_trigger_type(id, &node, &mut stats);
                 self.resolve_action_arguments(id, &node, &mut stats);
                 // `do senseTemperature { ... }` performs what it names
@@ -291,7 +288,8 @@ impl Workspace {
             // `action a accept s : Sig;` types its payload `s` as the
             // statement form does, and the action itself is no `Sig`
             if node.kind() == SyntaxKind::USAGE
-                && self.model.kind(id).is_a(ElementKind::AcceptActionUsage)
+                && (self.model.kind(id).is_a(ElementKind::AcceptActionUsage)
+                    || self.model.kind(id) == ElementKind::ForLoopActionUsage)
             {
                 self.resolve_trigger_type(id, &node, &mut stats);
             }

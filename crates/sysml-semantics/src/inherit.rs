@@ -52,7 +52,7 @@ impl Workspace {
         if kind == ElementKind::ForLoopActionUsage && self.model.owned(owner).first() == Some(&elem)
         {
             let node = self.source.get(&owner)?;
-            return Some((owner, relationship_parts(node)));
+            return Some((owner, payload_parts(node)));
         }
         if !kind.is_a(ElementKind::AcceptActionUsage)
             || sysml_model::payload_parameter(&self.model, owner) != Some(elem)

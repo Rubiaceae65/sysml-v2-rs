@@ -238,7 +238,7 @@ fn build_node(
     // saying `false` -- `variation part def` interchanged as one that
     // is not a variation.
     for (keyword, flag) in KEYWORD_FLAGS {
-        if scope_has(node, keyword) && kind.feature(flag).is_some() {
+        if own_has(node, kind, keyword) && kind.feature(flag).is_some() {
             model.set(id, flag, Value::Bool(true));
         }
     }
@@ -278,7 +278,7 @@ fn build_node(
     // `nonunique` is the only one of these that turns a flag off: the
     // standard's default is that a feature's values are unique, and a
     // model saying they are not must not arrive saying they are.
-    if scope_has(node, NONUNIQUE_KW) && kind.feature("isUnique").is_some() {
+    if own_has(node, kind, NONUNIQUE_KW) && kind.feature("isUnique").is_some() {
         model.set(id, "isUnique", Value::Bool(false));
     }
     // `not satisfy r by p;` asserts that it does not, which is the
@@ -455,7 +455,7 @@ fn build_node(
             hand(model, accepted);
             let trigger = model.create(ElementKind::AcceptActionUsage);
             model.add_owned(id, trigger);
-            let payload = reify_accept_payload(model, node, trigger);
+            let payload = reify_accept_payload(model, node, trigger, built);
             let window = crate::clause(node, ACCEPT_KW).unwrap_or_else(|| node.text_range());
             reify_action_arguments(
                 model,
@@ -482,7 +482,7 @@ fn build_node(
         reify_effect(model, node, id, built);
     }
     let payload = (kind == ElementKind::AcceptActionUsage)
-        .then(|| reify_accept_payload(model, node, id))
+        .then(|| reify_accept_payload(model, node, id, built))
         .flatten();
     reify_action_arguments(model, node, node.text_range(), id, kind, payload, built);
     // The condition is what an `if` or a loop node is about, and it was being
@@ -491,7 +491,7 @@ fn build_node(
     // loop owns, which is what `validateForLoopActionUsageLoopVariable` asks
     // of it.
     if kind == ElementKind::ForLoopActionUsage {
-        reify_loop_variable(model, node, id);
+        reify_loop_variable(model, node, id, built);
     }
     if structured_node(kind) {
         reify_condition(model, node, id, built);
@@ -685,6 +685,92 @@ fn closes_a_loop(node: &SyntaxNode) -> bool {
     node.kind() == SyntaxKind::CONTROL_STMT && tokens(node).next() == Some(SyntaxKind::UNTIL_KW)
 }
 
+/// Where a statement stops declaring its own element and declares another:
+/// at the `accept` of `action a [2] accept got : K [3];`, whose `[3]` and
+/// `ordered` are the payload's (`PayloadFeature = Identification?
+/// PayloadFeatureSpecializationPart ValuePart? | ...`), at the `for` of
+/// `action x for n : K [3] in ks`, and at the `accept` or the `do` of a
+/// transition.
+fn part_of_another(node: &SyntaxNode, kind: ElementKind) -> Option<sysml_syntax::TextSize> {
+    let opens = |it: SyntaxKind| match kind {
+        ElementKind::TransitionUsage => {
+            matches!(it, SyntaxKind::ACCEPT_KW | SyntaxKind::DO_KW)
+        }
+        ElementKind::ForLoopActionUsage => it == SyntaxKind::FOR_KW,
+        _ => kind.is_a(ElementKind::AcceptActionUsage) && it == SyntaxKind::ACCEPT_KW,
+    };
+    node.children_with_tokens()
+        .find(|part| opens(part.kind()))
+        .map(|part| part.text_range().start())
+}
+
+/// Whether a statement says a keyword of its own element, and not of what
+/// it declares within ([`part_of_another`]).
+fn own_has(node: &SyntaxNode, kind: ElementKind, keyword: SyntaxKind) -> bool {
+    let Some(end) = part_of_another(node, kind) else {
+        return scope_has(node, keyword);
+    };
+    with_wrapper(node).any(|scope| {
+        scope
+            .children_with_tokens()
+            .filter_map(|part| part.into_token())
+            .any(|token| {
+                token.kind() == keyword && (scope != *node || token.text_range().start() < end)
+            })
+    })
+}
+
+/// How many there are of what a statement declares behind `opens`, and in
+/// what order: the `[3] ordered` of `accept got : K [3] ordered via p`.
+fn counts_within(
+    model: &mut Model,
+    node: &SyntaxNode,
+    opens: SyntaxKind,
+    declared: ElementId,
+    built: &mut Built,
+) {
+    use SyntaxKind::*;
+    let within: Vec<_> = node
+        .children_with_tokens()
+        .skip_while(|part| part.kind() != opens)
+        .skip(1)
+        .take_while(|part| {
+            !matches!(
+                part.kind(),
+                VIA_KW
+                    | IN_KW
+                    | IF_KW
+                    | DO_KW
+                    | THEN_KW
+                    | AT_KW
+                    | AFTER_KW
+                    | WHEN_KW
+                    | COND_EXPR
+                    | VALUE
+                    | BODY
+            )
+        })
+        .collect();
+    if within.iter().any(|part| part.kind() == ORDERED_KW) {
+        model.set(declared, "isOrdered", Value::Bool(true));
+    }
+    if within.iter().any(|part| part.kind() == NONUNIQUE_KW) {
+        model.set(declared, "isUnique", Value::Bool(false));
+    }
+    let clause = within
+        .into_iter()
+        .filter_map(|part| part.into_node())
+        .find(|child| child.kind() == MULTIPLICITY);
+    if let Some(clause) = clause {
+        reify_range(
+            model,
+            clause.children_with_tokens().collect(),
+            declared,
+            built,
+        );
+    }
+}
+
 /// Reify a `[4]` or `[0..*]` clause as the `MultiplicityRange` the
 /// standard stores: an owned range whose bounds are literal expressions,
 /// referenced from the element's `multiplicity`.
@@ -713,9 +799,12 @@ fn reify_multiplicity(model: &mut Model, node: &SyntaxNode, owner: ElementId, bu
     // stands right before an end's name counts that end.
     let connector = model.kind(owner).is_a(ElementKind::Connector);
     let counted = counts_its_ends(model.kind(owner));
+    let kind = model.kind(owner);
+    let declares_another = part_of_another(node, kind);
     let own_clause = node
         .children_with_tokens()
         .take_while(|part| !(connector && introduces_connector_end(part.kind())))
+        .take_while(|part| declares_another != Some(part.text_range().start()))
         .filter_map(|part| part.into_node())
         .filter(|child| !(counted && counts_an_end(child)))
         .find(|child| child.kind() == MULTIPLICITY);
@@ -1817,6 +1906,7 @@ fn reify_accept_payload(
     model: &mut Model,
     node: &SyntaxNode,
     owner: ElementId,
+    built: &mut Built,
 ) -> Option<ElementId> {
     // `accept cmd : Cmd` names the payload; `accept Cmd` only types it,
     // and the payload is there all the same, with no name. What stands
@@ -1850,6 +1940,7 @@ fn reify_accept_payload(
     if let Some(name) = name {
         model.set(payload, "declaredName", Value::String(name));
     }
+    counts_within(model, node, SyntaxKind::ACCEPT_KW, payload, built);
     Some(payload)
 }
 
@@ -2254,7 +2345,7 @@ fn expression_of(
 /// += ForVariableDeclaration` -- the loop owns it, and the body refers to
 /// it by name, so a loop without it leaves `in power = vehiclePower;`
 /// naming nothing.
-fn reify_loop_variable(model: &mut Model, node: &SyntaxNode, id: ElementId) {
+fn reify_loop_variable(model: &mut Model, node: &SyntaxNode, id: ElementId, built: &mut Built) {
     use SyntaxKind::*;
     let mut named = None;
     for part in node.children_with_tokens() {
@@ -2276,6 +2367,7 @@ fn reify_loop_variable(model: &mut Model, node: &SyntaxNode, id: ElementId) {
     let variable = model.create(ElementKind::ReferenceUsage);
     model.add_owned(id, variable);
     model.set(variable, "declaredName", Value::String(named));
+    counts_within(model, node, SyntaxKind::FOR_KW, variable, built);
 }
 
 /// Reify the action a transition performs on its way across.
