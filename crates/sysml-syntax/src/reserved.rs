@@ -42,6 +42,8 @@ use crate::{Diagnostic, SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, Sy
 /// there, by its kind.
 struct Part {
     kind: SyntaxKind,
+    /// The node, where it is one.
+    node: Option<SyntaxNode>,
     word: Option<SyntaxToken>,
     /// Whether a short name stands right before it.
     after_short_name: bool,
@@ -94,6 +96,7 @@ fn parts(node: &SyntaxNode) -> Vec<Part> {
             .filter(|token| token.kind().is_sysml_keyword() || token.kind().is_kerml_keyword());
         parts.push(Part {
             kind: word.as_ref().map_or(kind, SyntaxToken::kind),
+            node: part.as_node().cloned(),
             word,
             after_short_name: std::mem::take(&mut after_short_name),
             after_metadata: std::mem::take(&mut after_metadata),
@@ -101,6 +104,7 @@ fn parts(node: &SyntaxNode) -> Vec<Part> {
         if has_body {
             parts.push(Part {
                 kind: BODY,
+                node: None,
                 word: None,
                 after_short_name: false,
                 after_metadata: false,
@@ -357,6 +361,133 @@ fn place_in_the_prefix(word: SyntaxKind) -> Option<u8> {
     })
 }
 
+/// Whether the keyword is of a kind of thing that only declares: after it come the declaration and the body, and what
+/// [`joins`] of its own production.
+fn only_declares(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        ATTRIBUTE_KW
+            | PART_KW
+            | ITEM_KW
+            | PORT_KW
+            | ENUM_KW
+            | OCCURRENCE_KW
+            | CONSTRAINT_KW
+            | REQUIREMENT_KW
+            | CONCERN_KW
+            | CALC_KW
+            | CASE_KW
+            | VIEW_KW
+            | VIEWPOINT_KW
+            | RENDERING_KW
+            | SUBJECT_KW
+            | ACTOR_KW
+            | STAKEHOLDER_KW
+            | OBJECTIVE_KW
+            | STATE_KW
+            | CONNECTION_KW
+            | INTERFACE_KW
+            | ALLOCATION_KW
+            | ANALYSIS_KW
+            | VERIFICATION_KW
+            | METADATA_KW
+            | MESSAGE_KW
+    )
+}
+
+/// Whether the word goes on a statement of another kind: it joins an end, an operand or a clause that the kind of
+/// the statement has a production for (`ConnectorPart`, `FlowDeclaration`, `SuccessionAsUsage`, `AcceptNode`, ..).
+fn joins(word: SyntaxKind) -> bool {
+    matches!(
+        word,
+        CONNECT_KW
+            | BIND_KW
+            | ALLOCATE_KW
+            | FROM_KW
+            | TO_KW
+            | OF_KW
+            | VIA_KW
+            | FIRST_KW
+            | THEN_KW
+            | ELSE_KW
+            | AT_KW
+            | AFTER_KW
+            | WHEN_KW
+            | UNTIL_KW
+            | WHILE_KW
+            | LOOP_KW
+            | FOR_KW
+            | IF_KW
+            | DO_KW
+            | BY_KW
+            | ACCEPT_KW
+            | SEND_KW
+            | ASSIGN_KW
+            | TERMINATE_KW
+            | PARALLEL_KW
+            | LANGUAGE_KW
+    )
+}
+
+/// Whether the production of the kind has the word after its declaration: `ConnectionUsage = 'connection'
+/// UsageDeclaration ValuePart? ( 'connect' ConnectorPart )? UsageBody` (SysML 8.2.2.13.1), `InterfaceUsage` (8.2.2.14.2),
+/// `AllocationUsage` (8.2.2.15), `FlowDeclaration` and `MessageDeclaration` (8.2.2.16), `StateUsageBody` (8.2.2.18.2).
+fn has_after_its_declaration(kind: SyntaxKind, word: SyntaxKind) -> bool {
+    match kind {
+        CONNECTION_KW | INTERFACE_KW => matches!(word, CONNECT_KW | TO_KW),
+        ALLOCATION_KW => matches!(word, ALLOCATE_KW | TO_KW),
+        FLOW_KW | MESSAGE_KW => matches!(word, OF_KW | FROM_KW | TO_KW),
+        STATE_KW => word == PARALLEL_KW,
+        _ => false,
+    }
+}
+
+/// The error for every word that joins something to a declaration of a kind that has nothing joined to it: `part bar :
+/// Bar connect a.x to b.y;`, a `;` left out, and `attribute speed : Speed via port;`. What stood after the word was
+/// in the tree and in no model, and nothing was said. One for each declaration, at the first such word.
+pub(crate) fn joined_to_a_declaration(root: &SyntaxNode) -> Vec<Diagnostic> {
+    root.descendants()
+        .filter(|node| matches!(node.kind(), USAGE | DEFINITION))
+        .filter_map(|node| {
+            let parts = parts(&node);
+            let leading = parts.iter().take_while(|part| part.word.is_some()).count();
+            // The kind it is declared with, or the word of its prefix that stands for it (`ref x : T;`).
+            let (at, kind) = parts
+                .iter()
+                .take(leading)
+                .enumerate()
+                .rfind(|(_, part)| !matches!(part.kind, DEF_KW | ORDERED_KW | NONUNIQUE_KW))
+                .map_or((0, REF_KW), |(at, part)| (at, part.kind));
+            // A usage without any keyword is one with `ref` (`DefaultReferenceUsage = RefPrefix Usage`).
+            if !(only_declares(kind) || kind == FLOW_KW || place_in_the_prefix(kind).is_some()) {
+                return None;
+            }
+            // `satisfy requirement r : R by p;`: the word is of what adapts the declaration.
+            let satisfies = parts.iter().any(|part| part.kind == SATISFY_KW);
+            let word = parts.iter().skip(at).find_map(|part| {
+                // `of T` is read as what a flow or a message carries.
+                let (word, kind_of) = match (part.kind, &part.node) {
+                    (PAYLOAD, Some(payload)) => (payload.first_token()?, OF_KW),
+                    // `if c` is read as an expression, which joins as little.
+                    (COND_EXPR, Some(guard)) => (guard.first_token()?, IF_KW),
+                    _ => (part.word.clone()?, part.kind),
+                };
+                let own = has_after_its_declaration(kind, kind_of)
+                    || satisfies && kind_of == BY_KW
+                    || !joins(kind_of);
+                (!own).then_some(word)
+            })?;
+            let text = word.text();
+            Some(Diagnostic {
+                range: word.text_range(),
+                message: format!(
+                    "expected `;` or `{{` before `{text}`: the grammar joins nothing to such a declaration by that word"
+                ),
+            })
+        })
+        .collect()
+}
+
 /// Whether a keyword directly after another keyword of a declaration, with
 /// `next` after it, is the language's own, and no word standing where the
 /// name belongs.
@@ -398,36 +529,7 @@ fn continues_a_declaration(
     // After the keyword of a kind of thing that only declares, nothing but
     // the declaration follows; a state alone may say that its regions are
     // parallel (`StateUsageBody = ( isParallel ?= 'parallel' )? '{' ...`).
-    let only_declares = matches!(
-        before,
-        ATTRIBUTE_KW
-            | PART_KW
-            | ITEM_KW
-            | PORT_KW
-            | ENUM_KW
-            | OCCURRENCE_KW
-            | CONSTRAINT_KW
-            | REQUIREMENT_KW
-            | CONCERN_KW
-            | CALC_KW
-            | CASE_KW
-            | VIEW_KW
-            | VIEWPOINT_KW
-            | RENDERING_KW
-            | SUBJECT_KW
-            | ACTOR_KW
-            | STAKEHOLDER_KW
-            | OBJECTIVE_KW
-            | STATE_KW
-            | CONNECTION_KW
-            | INTERFACE_KW
-            | ALLOCATION_KW
-            | ANALYSIS_KW
-            | VERIFICATION_KW
-            | METADATA_KW
-            | MESSAGE_KW
-    ) || before == FLOW_KW && word != ALL_KW;
-    if only_declares {
+    if only_declares(before) || before == FLOW_KW && word != ALL_KW {
         return before == STATE_KW && word == PARALLEL_KW;
     }
     // The words before the kind each have their place: one that stands

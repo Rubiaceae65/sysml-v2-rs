@@ -87,7 +87,19 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
     let mut errors = parser.errors;
     // What the tolerant tail took as one more keyword of a usage, where
     // the word stood for its name: said in the order of the text.
-    for found in crate::reserved::as_names(&SyntaxNode::new_root(green.clone())) {
+    let root = SyntaxNode::new_root(green.clone());
+    let as_names = crate::reserved::as_names(&root);
+    let joined = crate::reserved::joined_to_a_declaration(&root)
+        .into_iter()
+        // A word told of already, by the parser or as a name, is told of once.
+        .filter(|found| {
+            !as_names
+                .iter()
+                .chain(&errors)
+                .any(|said| said.range == found.range)
+        })
+        .collect::<Vec<_>>();
+    for found in as_names.into_iter().chain(joined) {
         let at = errors
             .iter()
             .rposition(|said| said.range.start() <= found.range.start())
@@ -3019,6 +3031,98 @@ mod tests {
         check_ok("action def A { succession first [0..1] a then [1] b; }");
         // and a name that only needed quoting is taken as written
         check_ok("part def 'frame';");
+    }
+
+    /// A word that joins something -- the ends of a connector, what a flow carries, a trigger -- after a declaration
+    /// of a kind whose production has no such part is an error at that word, for every such kind and every such word:
+    /// what stood behind it was in the tree and in no model. After a kind that has the part it is read.
+    #[test]
+    fn nothing_is_joined_to_a_declaration_of_a_kind_that_only_declares() {
+        let kinds = [
+            "",
+            "ref ",
+            "attribute ",
+            "enum ",
+            "occurrence ",
+            "part ",
+            "item ",
+            "port ",
+            "calc ",
+            "constraint ",
+            "requirement ",
+            "concern ",
+            "case ",
+            "analysis ",
+            "verification ",
+            "use case ",
+            "view ",
+            "viewpoint ",
+            "rendering ",
+            "snapshot ",
+            "timeslice ",
+            "individual ",
+            "state ",
+            "connection ",
+            "interface ",
+            "allocation ",
+            "flow ",
+            "message ",
+            "in ref part ",
+            "abstract part ",
+            "event occurrence ",
+            "exhibit state ",
+        ];
+        let joined = [
+            ("connect", "a.x to b.y"),
+            ("connect", "(a, b)"),
+            ("bind", "a = b"),
+            ("allocate", "a to b"),
+            ("from", "a to b"),
+            ("to", "b"),
+            ("of", "T"),
+            ("via", "p"),
+            ("first", "a then b"),
+            ("then", "b"),
+            ("at", "t"),
+            ("after", "t"),
+            ("when", "c"),
+            ("until", "c"),
+            ("while", "c"),
+            ("if", "c"),
+            ("do", "b"),
+            ("by", "b"),
+            ("accept", "e"),
+            ("send", "e"),
+            ("assign", "a := b"),
+            ("parallel", ""),
+        ];
+        let has = |kind: &str, word: &str| match kind.trim() {
+            "connection" | "interface" => matches!(word, "connect" | "to"),
+            "allocation" => matches!(word, "allocate" | "to"),
+            "flow" | "message" => matches!(word, "of" | "from" | "to"),
+            "state" | "exhibit state" => word == "parallel",
+            _ => false,
+        };
+        for kind in kinds {
+            for (word, rest) in joined {
+                for count in ["", " [1]"] {
+                    let before = format!("part def P {{ {kind}x : T{count} ");
+                    let text = format!("{before}{word} {rest}; }}");
+                    let parse = parse(&text);
+                    assert_eq!(parse.syntax().text().to_string(), text, "lossless: {text}");
+                    let said: Vec<_> = parse
+                        .errors()
+                        .iter()
+                        .map(|e| (usize::from(e.range.start()), usize::from(e.range.end())))
+                        .collect();
+                    if has(kind, word) {
+                        assert!(said.is_empty(), "{text}: {:?}", parse.errors());
+                    } else {
+                        assert_eq!(said, [(before.len(), before.len() + word.len())], "{text}");
+                    }
+                }
+            }
+        }
     }
 
     /// A usage named after a reserved word, which the tail took as one
