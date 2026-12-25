@@ -79,6 +79,7 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
         handed_body: false,
         declares_action: false,
         connector_ends: false,
+        in_list: false,
         named: false,
         guard: false,
     };
@@ -176,6 +177,8 @@ struct Parser<'t> {
     stops_at_then: bool,
     /// While reading the ends an n-ary connector lists.
     connector_ends: bool,
+    /// While reading an entry of a parameter list, where a comma may end the entry.
+    in_list: bool,
     /// The declaration whose tail is about to be read has a name, which
     /// a reference or a value may not follow without a word between.
     named: bool,
@@ -1639,9 +1642,11 @@ impl Parser<'_> {
         let outer = self.in_metadata_body;
         self.in_metadata_body = std::mem::take(&mut self.opens_metadata_body);
         let stops = std::mem::take(&mut self.stops_at_then);
+        let listed = std::mem::take(&mut self.in_list);
         while !matches!(self.current(), R_BRACE | EOF) {
             self.member();
         }
+        self.in_list = listed;
         self.stops_at_then = stops;
         self.in_metadata_body = outer;
         self.expect(R_BRACE);
@@ -1675,15 +1680,18 @@ impl Parser<'_> {
     /// units and then says what it is. Read as a declaration the comma
     /// belonged to, `henry` was typed by the first alone.
     fn continues_ref_list(&self) -> bool {
+        // Outside of a parameter list nothing else stands after a comma: `part both :>> horn, whistle : T;`
+        // redefines two (`Redefinitions = Redefines ( ',' OwnedRedefinition )*`) and is typed.
         self.at(COMMA)
             && (self.nth_is_name(1) || self.nth(1) == TILDE)
             // only the symbols: `subsets step, usage subsets M::items`
             // continues the list and then opens another clause, which a
             // keyword here would have read as a declaration of `usage`
-            && !matches!(
-                self.nth(2),
-                COLON | COLON_GT | COLON_GT_GT | COLON_COLON_GT | COLON_EQ | DEFAULT_KW
-            )
+            && (!self.in_list
+                || !matches!(
+                    self.nth(2),
+                    COLON | COLON_GT | COLON_GT_GT | COLON_COLON_GT | COLON_EQ | DEFAULT_KW
+                ))
     }
 
     /// `: T, U` / `typed by T` / `defined by T`
@@ -1882,6 +1890,12 @@ impl Parser<'_> {
     }
 
     fn param(&mut self) {
+        let outer = std::mem::replace(&mut self.in_list, true);
+        self.param_in_list();
+        self.in_list = outer;
+    }
+
+    fn param_in_list(&mut self) {
         self.start_node(USAGE);
         while self.current().is_modifier_kw() {
             self.bump();
@@ -3123,6 +3137,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every name of a list belongs to it, whatever stands after the last: a typing, a specialization or a value. Only
+    /// in a parameter list does a comma end the entry.
+    #[test]
+    fn a_list_of_names_goes_on_to_its_last() {
+        let signs = [
+            (":", TYPING),
+            (":>", SUBSETTING),
+            (":>>", REDEFINITION),
+            ("redefines", REDEFINITION),
+        ];
+        for (sign, node) in signs {
+            for after in [
+                "",
+                " : T",
+                " :> s",
+                " :>> r",
+                " = 3",
+                " := 3",
+                " default 3",
+                " [2]",
+                " { }",
+            ] {
+                if sign == ":" && after == " : T" {
+                    continue;
+                }
+                for count in 1..5 {
+                    let names: Vec<String> = (0..count).map(|n| format!("n{n}")).collect();
+                    let end = if after == " { }" { "" } else { ";" };
+                    let text = format!("part both {sign} {}{after}{end}", names.join(", "));
+                    let parse = parse(&text);
+                    assert!(parse.errors().is_empty(), "{text}: {:?}", parse.errors());
+                    let list = parse
+                        .syntax()
+                        .descendants()
+                        .find(|n| n.kind() == node)
+                        .unwrap();
+                    let held = list.children().filter(|n| n.kind() == TYPE_REF).count();
+                    assert_eq!(held, count, "{text}");
+                }
+            }
+        }
+        let parse = parse("action def A(in x : X, y : Y, z :>> a, b);");
+        assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+        let entries = parse
+            .syntax()
+            .descendants()
+            .filter(|n| n.kind() == USAGE)
+            .count();
+        assert_eq!(entries, 3);
     }
 
     /// A usage named after a reserved word, which the tail took as one

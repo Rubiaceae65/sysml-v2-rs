@@ -42,8 +42,8 @@ use crate::{Diagnostic, SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, Sy
 /// there, by its kind.
 struct Part {
     kind: SyntaxKind,
-    /// The node, where it is one.
-    node: Option<SyntaxNode>,
+    /// What stands there; none for a body told apart from the expression it was read into.
+    element: Option<SyntaxElement>,
     word: Option<SyntaxToken>,
     /// Whether a short name stands right before it.
     after_short_name: bool,
@@ -96,7 +96,7 @@ fn parts(node: &SyntaxNode) -> Vec<Part> {
             .filter(|token| token.kind().is_sysml_keyword() || token.kind().is_kerml_keyword());
         parts.push(Part {
             kind: word.as_ref().map_or(kind, SyntaxToken::kind),
-            node: part.as_node().cloned(),
+            element: Some(part.clone()),
             word,
             after_short_name: std::mem::take(&mut after_short_name),
             after_metadata: std::mem::take(&mut after_metadata),
@@ -104,7 +104,7 @@ fn parts(node: &SyntaxNode) -> Vec<Part> {
         if has_body {
             parts.push(Part {
                 kind: BODY,
-                node: None,
+                element: None,
                 word: None,
                 after_short_name: false,
                 after_metadata: false,
@@ -426,6 +426,10 @@ fn joins(word: SyntaxKind) -> bool {
             | TERMINATE_KW
             | PARALLEL_KW
             | LANGUAGE_KW
+            | COMMA
+            | QUESTION
+            | QUESTION_QUESTION
+            | FAT_ARROW
     )
 }
 
@@ -466,10 +470,11 @@ pub(crate) fn joined_to_a_declaration(root: &SyntaxNode) -> Vec<Diagnostic> {
             let satisfies = parts.iter().any(|part| part.kind == SATISFY_KW);
             let word = parts.iter().skip(at).find_map(|part| {
                 // `of T` is read as what a flow or a message carries.
-                let (word, kind_of) = match (part.kind, &part.node) {
-                    (PAYLOAD, Some(payload)) => (payload.first_token()?, OF_KW),
+                let (word, kind_of) = match (part.kind, &part.element) {
+                    (PAYLOAD, Some(SyntaxElement::Node(payload))) => (payload.first_token()?, OF_KW),
                     // `if c` is read as an expression, which joins as little.
-                    (COND_EXPR, Some(guard)) => (guard.first_token()?, IF_KW),
+                    (COND_EXPR, Some(SyntaxElement::Node(guard))) => (guard.first_token()?, IF_KW),
+                    (sign, Some(SyntaxElement::Token(token))) if joins(sign) => (token.clone(), sign),
                     _ => (part.word.clone()?, part.kind),
                 };
                 let own = has_after_its_declaration(kind, kind_of)
