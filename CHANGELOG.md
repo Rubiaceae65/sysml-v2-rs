@@ -45,6 +45,40 @@ satisfies (SysML 8.3.20.4).
 
 `by that` is satisfied by the feature `that` is, as `= that` is of it.
 
+### A transition owns what its production writes
+
+What `transition t first off accept g : Go do action a then on;` leaves is a `Membership` of `off`, first of what `t` owns, or a chain
+`t` owns as a member (`first box.off`): it was in the model as an end of the succession alone. The succession is a member and
+no feature, behind the effect; it was a feature, in front of it. That its first end refers to the source, and
+that the second parameter subsets the payload, nobody writes: both are marked `isImplied`. `sysml_model::transition_succession` finds it.
+
+`do action { .. } then b;` and `do action : D { .. } then b;` are read: the braces were taken for the body of the transition.
+
+### What an assignment reaches through is in the model
+
+`assign one.n := 1;` named `n` alone, so it and `assign two.n := 1;` were one model. The first parameter has `one` for its value, as
+`AssignmentTargetBinding` has it, and behind it stands what is named of it, a chain where that is longer.
+
+### What an expression names, with the library loaded
+
+- `that` and `self` in an argument, or in the value of a feature, are the library's features and not the parameter or the feature the
+  name is written in.
+
+- `a.b` names `b` in its membership; with the library loaded it named the function `'.'` that every chain invokes, so what the
+  specification asks of the feature a chain ends at was asked of nothing.
+- A name in an argument is looked up outside the invocation (KerML 8.2.3.5.1): the `target` of `target.n` was the feature `target`
+  of the library's `'.'`.
+- A longer chain that is what a calculation comes to (`calc def C { in loan : Loan; loan.life.n }`) is featured where its first step is,
+  and not by the calculation as well; `validateFeatureChainExpressionConformance` refused it.
+- An argument that names its parameter (`F(q = 1)`, `new D(m = 1)`) says so itself: its redefinition is not marked `isImplied`.
+- What is invoked may be a feature that a function types only through what it redefines, or by its metaclass: the result redefines the
+  function's, and is typed by nothing.
+
+### A connection usage without a type is one of `Connections::binaryConnections`
+
+As `checkConnectionUsageBinarySpecialization` has it; it was given the ends of `BinaryConnection`, which the library does not type that
+feature by.
+
 ### Two usages that name the same do not name each other
 
 `sysmlv2-semantics`

@@ -452,14 +452,46 @@ impl Workspace {
         }
         let mut scope = self.model.owner(elem);
         while let Some(ns) = scope {
-            if let Some(hit) =
-                self.lookup(ns, name, Reach::all(Access::Internal).excluding(exclude))
-            {
-                return Some(hit);
+            if !self.invokes(ns) {
+                let reach = Reach::all(Access::Internal).excluding(exclude);
+                if let Some(hit) = self.lookup(ns, name, reach) {
+                    return Some(hit);
+                }
             }
             scope = self.model.owner(ns);
         }
         None
+    }
+    /// Whether a namespace belongs to an invocation, where no name written in
+    /// an expression is looked up.
+    ///
+    /// KerML 8.2.3.5.1: the local namespace of what an expression names is the
+    /// nearest that is no `FeatureReferenceExpression`, no
+    /// `InstantiationExpression`, and no owned feature of one or of the result
+    /// of a `ConstructorExpression`. An argument redefines the parameter it is
+    /// for and has its features: looked up there, the `target` of `target.n`
+    /// was the one the library's `'.'` declares.
+    fn invokes(&self, ns: ElementId) -> bool {
+        let instantiates = |it: ElementId| {
+            let kind = self.model.kind(it);
+            kind.is_a(ElementKind::InstantiationExpression)
+        };
+        let kind = self.model.kind(ns);
+        if kind == ElementKind::FeatureReferenceExpression || instantiates(ns) {
+            return true;
+        }
+        let Some(owner) = self
+            .model
+            .owner(ns)
+            .filter(|_| kind == ElementKind::Feature)
+        else {
+            return false;
+        };
+        instantiates(owner)
+            || self
+                .model
+                .owner(owner)
+                .is_some_and(|it| self.model.kind(it) == ElementKind::ConstructorExpression)
     }
     /// The connector/association owning the nearest enclosing `end` member,
     /// if `elem` lives inside one.

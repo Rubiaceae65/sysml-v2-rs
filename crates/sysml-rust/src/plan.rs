@@ -1141,12 +1141,7 @@ fn transition(
     let named = model.name(usage).map(str::to_string);
     // A transition is not a connector: what it relates it relates
     // through the `Succession` it owns, and that is where its ends are.
-    let relates = model
-        .owned(usage)
-        .iter()
-        .copied()
-        .find(|&child| model.kind(child).is_a(ElementKind::SuccessionAsUsage))
-        .unwrap_or(usage);
+    let relates = sysml_model::transition_succession(model, usage).unwrap_or(usage);
     let ends: Vec<ElementId> = model
         .owned(relates)
         .iter()
@@ -1337,12 +1332,7 @@ fn block(ws: &mut Workspace, container: ElementId, performs_are_steps: bool) -> 
         let (relates, guard) = if kind == ElementKind::TransitionUsage {
             // the builder gives every transition its succession; one
             // without is read as the connector itself, which has no ends
-            let relates = model
-                .owned(child)
-                .iter()
-                .copied()
-                .find(|&inner| model.kind(inner).is_a(ElementKind::SuccessionAsUsage))
-                .unwrap_or(child);
+            let relates = sysml_model::transition_succession(model, child).unwrap_or(child);
             let guard = match model.get(child, "guardExpression") {
                 Some(Value::RefList(guards)) => guards
                     .first()

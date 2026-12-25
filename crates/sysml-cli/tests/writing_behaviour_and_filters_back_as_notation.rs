@@ -769,7 +769,13 @@ fn a_multiplicity_is_read_from_whichever_bounds_the_document_keeps() {
 
 #[test]
 fn an_assignment_is_written_through_what_its_first_parameter_comes_to() {
-    let src = "package P { part def Q { attribute n; } action def A { attribute c : Q; attribute d : Q; action asg { assign c.n := d; } } }";
+    // as the notation writes it: what is in front of the dot, however long
+    // what follows is
+    let written = "package P { part def R { attribute k; } part def Q { part r : R; } action def A { attribute c : Q; attribute d; action asg { assign c.r.k := d; } } }";
+    for kept in [true, false] {
+        said(&written_after(written, kept, |_| ()), "assign c.r.k := d;");
+    }
+    let src = "package P { part def Q; action def A { attribute n; attribute d : Q; action asg { assign n := d; } } }";
     let through = |value_of: fn(&[Value], usize) -> Value| {
         written_after(src, true, |doc| {
             let assign = all(doc, "AssignmentActionUsage")[0];

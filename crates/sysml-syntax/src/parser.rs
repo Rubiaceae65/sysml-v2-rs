@@ -196,6 +196,23 @@ impl Parser<'_> {
         self.nth(0)
     }
 
+    /// Whether the statement being read has a `then` ahead, outside braces:
+    /// what tells the effect of a transition from the `do action` of a state.
+    fn goes_on_to_then(&self) -> bool {
+        let mut depth = 0_usize;
+        for token in &self.tokens[self.pos..] {
+            match token.kind {
+                L_BRACE => depth += 1,
+                R_BRACE if depth == 0 => return false,
+                R_BRACE => depth -= 1,
+                THEN_KW if depth == 0 => return true,
+                SEMICOLON if depth == 0 => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Is the n-th upcoming non-trivia token a name spelled `word`?
     fn nth_is_word(&self, n: usize, word: &str) -> bool {
         self.tokens[self.pos..]
@@ -1461,10 +1478,17 @@ impl Parser<'_> {
                 // `end x [1..*] feature y : T redefines z;` — a nested
                 // feature declaration ends the enclosing element, and so
                 // does the nameless `then action { ... }`, which declares
-                // the action the succession runs into
+                // the action the succession runs into, and the nameless `do
+                // action { ... } then b` of a transition, whose braces are
+                // no body of the transition: `TransitionPerformActionUsage =
+                // PerformActionUsageDeclaration ( '{' ActionBodyItem* '}' )?`
                 k if may_declare
                     && k.is_def_kind_kw()
-                    && (self.nth_is_name(1) || (after_flow && self.nth(1) == L_BRACE)) =>
+                    && (self.nth_is_name(1)
+                        || (after_flow && self.nth(1) == L_BRACE)
+                        || (after_do
+                            && matches!(self.nth(1), L_BRACE | COLON)
+                            && self.goes_on_to_then())) =>
                 {
                     let nested = self.checkpoint();
                     self.declaring_effect = after_do;

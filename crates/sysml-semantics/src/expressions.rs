@@ -146,12 +146,15 @@ impl Workspace {
                 self.model.maybe(elem, "operator").and_then(Value::as_str),
                 Some("istype" | "hastype" | "as" | "meta" | "@" | "@@")
             );
+            // Nor is it what `a.b` owns one for: that is `b`, and the
+            // function is the `'.'` of every chain
+            let chains = self.model.kind(elem) == ElementKind::FeatureChainExpression;
             let standing = self
                 .model
                 .owned(elem)
                 .iter()
                 .copied()
-                .filter(|_| !asks_about_a_type)
+                .filter(|_| !asks_about_a_type && !chains)
                 .find(|&child| self.model.kind(child) == ElementKind::Membership);
             if let Some(membership) = standing {
                 self.try_set(membership, "memberElement", Value::Ref(target));
@@ -478,7 +481,8 @@ impl Workspace {
             .iter()
             .map(|&argument| self.names_a_parameter(argument, function, stats))
             .collect();
-        let pairs: Vec<(ElementId, ElementId)> = match named.iter().all(Option::is_some) {
+        let says_which = named.iter().all(Option::is_some);
+        let pairs: Vec<(ElementId, ElementId)> = match says_which {
             true => handed
                 .iter()
                 .copied()
@@ -494,17 +498,22 @@ impl Workspace {
             },
         };
         for (argument, input) in pairs {
-            self.reified(
+            let redefinition = self.reified(
                 argument,
                 ElementKind::Redefinition,
                 &[
                     ("redefiningFeature", Value::Ref(argument)),
                     ("redefinedFeature", Value::Ref(input)),
-                    ("isImplied", Value::Bool(true)),
                 ],
             );
-            self.model
-                .set(argument, "isImpliedIncluded", Value::Bool(true));
+            // `NamedArgument : Feature = ownedRelationship +=
+            // ParameterRedefinition '=' ...`: a name is the author's, and
+            // only the order of what is handed is left to be inferred
+            if !says_which {
+                self.model.set(redefinition, "isImplied", Value::Bool(true));
+                self.model
+                    .set(argument, "isImpliedIncluded", Value::Bool(true));
+            }
             // what it specializes was worked out before this was written
             self.supertypes.remove(&argument);
         }
@@ -532,11 +541,8 @@ impl Workspace {
                 &[
                     ("redefiningFeature", Value::Ref(argument)),
                     ("redefinedFeature", Value::Ref(feature)),
-                    ("isImplied", Value::Bool(true)),
                 ],
             );
-            self.model
-                .set(argument, "isImpliedIncluded", Value::Bool(true));
             self.supertypes.remove(&argument);
         }
         Some(())
@@ -561,11 +567,11 @@ impl Workspace {
         // comes to is the thing itself: `new A(...)` comes to an `A`,
         // and a classifier hands nothing back for the result to
         // redefine.
-        let a_function = self.model.kind(function).is_a(ElementKind::Function)
-            || self
-                .supertypes_of(function)
-                .into_iter()
-                .any(|up| self.model.kind(up).is_a(ElementKind::Function));
+        //
+        // A feature may be invoked as well, and what types it says whether it
+        // is a function: `constraint c` is by its metaclass, and `:>> c` by
+        // what it redefines.
+        let a_function = self.is_a_function(function, &mut Vec::new());
         if !a_function {
             self.reified(
                 mine,
@@ -595,6 +601,20 @@ impl Workspace {
         self.model.set(mine, "isImpliedIncluded", Value::Bool(true));
         // what it specializes was worked out before this was written
         self.supertypes.remove(&mine);
+    }
+    /// Whether what is invoked is a function, or a feature that is typed by one
+    /// or specializes one that is.
+    fn is_a_function(&mut self, of: ElementId, seen: &mut Vec<ElementId>) -> bool {
+        let kind = self.model.kind(of);
+        if kind.is_a(ElementKind::Function) || kind.is_a(ElementKind::Expression) {
+            return true;
+        }
+        if seen.contains(&of) {
+            return false;
+        }
+        seen.push(of);
+        let above = self.supertypes_of(of);
+        above.into_iter().any(|up| self.is_a_function(up, seen))
     }
     /// The parameter something hands its value back through.
     fn hands_back(&self, of: ElementId) -> Option<ElementId> {

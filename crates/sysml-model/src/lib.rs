@@ -615,6 +615,33 @@ pub fn library_primitive(model: &Model, ty: ElementId) -> Option<&'static str> {
     None
 }
 
+/// The succession a transition relates its source and its target through.
+///
+/// A transition is not a connector: "the succession of a TransitionUsage is
+/// its first ownedMember that is a Succession"
+/// (`deriveTransitionUsageSuccession`).
+pub fn transition_succession(model: &Model, transition: ElementId) -> Option<ElementId> {
+    let of = Some(transition).filter(|&it| model.kind(it).is_a(ElementKind::TransitionUsage))?;
+    let owned = model.owned(of).iter().copied();
+    owned
+        .into_iter()
+        .find(|&it| model.kind(it).is_a(ElementKind::Succession))
+}
+
+/// What a transition owns to name its source: a `Membership` of it, or the
+/// chain of features written for it, which it owns as a member
+/// (`FeatureChainMember`). Nothing where the transition leaves its source to
+/// where it stands: `accept s then b;`.
+pub fn transition_source_member(model: &Model, transition: ElementId) -> Option<ElementId> {
+    let of = Some(transition).filter(|&it| model.kind(it).is_a(ElementKind::TransitionUsage))?;
+    model.owned(of).iter().copied().find(|&it| {
+        model.kind(it) == ElementKind::Membership
+            || model.kind(it) == ElementKind::Feature
+                && model.owning_member(it)
+                && model.maybe(it, "chainingFeature").is_some()
+    })
+}
+
 /// What a connector end reaches, in the order it reaches it.
 ///
 /// An end written as a chain -- `connect w.hub to a.mount` -- holds the
@@ -631,6 +658,11 @@ pub fn end_reaches(model: &Model, end: ElementId) -> Vec<ElementId> {
             .iter()
             .filter(|&&child| model.kind(child) == ElementKind::ReferenceSubsetting)
             .filter_map(|&child| model.get(child, "referencedFeature")?.as_id())
+            // what a transition leaves may be a chain it owns
+            .flat_map(|it| match model.maybe(it, "chainingFeature") {
+                Some(Value::RefList(chain)) if model.name(it).is_none() => chain.clone(),
+                _ => vec![it],
+            })
             .collect(),
     };
     // A flow end keeps the path to what it relates and the feature that

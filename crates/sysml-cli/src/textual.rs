@@ -1158,7 +1158,9 @@ impl Writer<'_> {
             let _ = write!(said, "{multiplicity} ");
         }
         for &child in model.owned(end) {
-            if model.flag(child, "isImplied") || cross.as_ref().is_some_and(|(it, _)| *it == child)
+            let implied = model.flag(child, "isImplied");
+            if implied && model.kind(child) != K::ReferenceSubsetting
+                || cross.as_ref().is_some_and(|(it, _)| *it == child)
             {
                 continue;
             }
@@ -1305,7 +1307,10 @@ impl Writer<'_> {
             }
             let mut found = None;
             for &child in model.owned(end) {
-                if model.flag(child, "isImplied") {
+                // that the source of a transition is what its succession
+                // leaves is implied, and is what an end reaches all the same
+                let refers = model.kind(child) == K::ReferenceSubsetting;
+                if model.flag(child, "isImplied") && !refers {
                     continue;
                 }
                 match (model.kind(child), model.maybe(child, "referencedFeature")) {
@@ -1399,11 +1404,12 @@ impl Writer<'_> {
         if model.name(elem).is_some() || model.maybe(elem, "declaredShortName").is_some() {
             return false;
         }
+        // one that names its source is written with it
+        if sysml_model::transition_source_member(model, elem).is_some() {
+            return false;
+        }
         let owned = model.owned(elem).to_vec();
-        let Some(&succession) = owned
-            .iter()
-            .find(|&&it| model.kind(it) == K::SuccessionAsUsage)
-        else {
+        let Some(succession) = sysml_model::transition_succession(model, elem) else {
             return false;
         };
         let Some((source, target)) = self.ends_of(succession) else {
@@ -1492,10 +1498,7 @@ impl Writer<'_> {
         let model = self.model;
         let indent = "    ".repeat(depth);
         let owned = model.owned(elem).to_vec();
-        let Some(&succession) = owned
-            .iter()
-            .find(|&&it| model.kind(it) == K::SuccessionAsUsage)
-        else {
+        let Some(succession) = sysml_model::transition_succession(model, elem) else {
             return false;
         };
         let ends: Vec<ElementId> = model
@@ -1551,12 +1554,15 @@ impl Writer<'_> {
             let _ = write!(line, " do {said}");
         }
         let _ = write!(line, " then {target}");
-        // the parameters a transition is given are no member it declares
+        // the parameters a transition is given are no member it declares, nor
+        // is what names its source
+        let named = sysml_model::transition_source_member(model, elem);
         let skip: Vec<ElementId> = owned
             .iter()
             .copied()
             .filter(|&it| {
                 it == succession
+                    || named == Some(it)
                     || triggers.contains(&it)
                     || guards.contains(&it)
                     || effects.contains(&it)
@@ -1712,25 +1718,32 @@ impl Writer<'_> {
         let model = self.model;
         let indent = "    ".repeat(depth);
         let parameters = self.parameters(elem);
-        let assigned = model
-            .owned(elem)
-            .iter()
-            .copied()
-            .find(|&it| model.kind(it) == K::Membership && !model.flag(it, "isImplied"));
+        let assigned = model.owned(elem).iter().copied().find(|&it| {
+            model.kind(it) == K::Membership && !model.flag(it, "isImplied")
+                || model.owning_member(it) && model.maybe(it, "chainingFeature").is_some()
+        });
         let Some(assigned) = assigned else {
             return false;
         };
-        let Some(Value::Ref(feature)) = model.maybe(assigned, "memberElement") else {
+        let steps = sysml_model::chained_to(model, elem).unwrap_or_default();
+        let Some(&feature) = steps.last() else {
             return false;
         };
-        let feature = *feature;
         // `assign a.b := v` reaches `b` through what the first parameter
         // comes to
         let target = match parameters.first().and_then(|&it| self.value_of(it)) {
-            Some(through) => match (self.expr(through), self.simple_name(feature)) {
-                (Some(through), Some(name)) => format!("{through}.{}", sysml_syntax::quote(&name)),
-                _ => return false,
-            },
+            Some(through) => {
+                let names = steps.iter().map(|&it| self.simple_name(it));
+                let names = names.collect::<Option<Vec<_>>>();
+                let (Some(mut said), Some(names)) = (self.expr(through), names) else {
+                    return false;
+                };
+                for name in names {
+                    said.push('.');
+                    said.push_str(&sysml_syntax::quote(&name));
+                }
+                said
+            }
             None => match self.feature_ref(feature) {
                 Some(named) => named,
                 None => return false,

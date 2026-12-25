@@ -1720,10 +1720,11 @@ pub(crate) fn implied_bases(kind: ElementKind) -> Vec<&'static str> {
 /// indirectly, the Association BinaryLink" -- and the same of an
 /// association. Each is listed in front of what it narrows, so dropping it
 /// leaves the one an n-ary relationship reaches.
-pub(crate) const BINARY: [&str; 5] = [
+pub(crate) const BINARY: [&str; 6] = [
     "Links::BinaryLink",
     "Objects::BinaryLinkObject",
     "Connections::BinaryConnection",
+    "Connections::binaryConnections",
     "Interfaces::BinaryInterface",
     "Flows::Message",
 ];
@@ -1746,9 +1747,11 @@ pub(crate) fn implicit_supertype(kind: ElementKind) -> &'static [&'static str] {
             &["Base::DataValue"]
         }
         PortDefinition | PortUsage => &["Ports::Port"],
-        ConnectionDefinition | ConnectionUsage => {
-            &["Connections::BinaryConnection", "Connections::Connection"]
-        }
+        ConnectionDefinition => &["Connections::BinaryConnection", "Connections::Connection"],
+        // `checkConnectionUsageBinarySpecialization` names the feature, and the
+        // library types that by `Connection`: the ends of `BinaryConnection`
+        // are not among what it has
+        ConnectionUsage => &["Connections::binaryConnections", "Connections::connections"],
         InterfaceDefinition | InterfaceUsage => {
             &["Interfaces::BinaryInterface", "Interfaces::Interface"]
         }

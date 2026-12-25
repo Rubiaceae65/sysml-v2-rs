@@ -472,16 +472,14 @@ fn build_node(
                 model.add_owned(accepted, subsetting);
                 model.set(subsetting, "subsettingFeature", Value::Ref(accepted));
                 model.set(subsetting, "subsettedFeature", Value::Ref(payload));
+                // `checkTransitionUsagePayloadSpecialization` asks for it and
+                // the notation writes an `EmptyParameterMember`
+                model.set(subsetting, "isImplied", Value::Bool(true));
+                model.set(accepted, "isImpliedIncluded", Value::Bool(true));
             }
         }
         reify_guard(model, node, id, built);
         reify_effect(model, node, id, built);
-        // A transition is not a connector: what it relates it relates
-        // through a `Succession` of its own, which is what
-        // `validateTransitionUsageSuccession` asks for. Name resolution
-        // fills in the two ends, which are the transition's own.
-        let succession = model.create(ElementKind::SuccessionAsUsage);
-        model.add_owned(id, succession);
     }
     let payload = (kind == ElementKind::AcceptActionUsage)
         .then(|| reify_accept_payload(model, node, id))
@@ -536,7 +534,11 @@ fn build_node(
 
     // recurse into the element's body, parameter list and nested
     // declarations (`end x [1..*] feature y : T;`)
+    let mut runs = (kind != ElementKind::TransitionUsage).then_some(id);
     for child in node.children() {
+        if child.kind() == BODY && runs.is_none() {
+            runs = Some(transition_succession(model, id));
+        }
         match child.kind() {
             BODY | PARAM_LIST => {
                 // What a structured control node writes in braces is one parameter handed
@@ -644,7 +646,27 @@ fn build_node(
             _ => {}
         }
     }
+    if runs.is_none() {
+        transition_succession(model, id);
+    }
     Some(id)
+}
+
+/// The succession of a transition, between what it does and its body.
+///
+/// A transition is not a connector: what it relates it relates through a
+/// `Succession` of its own, which is what `validateTransitionUsageSuccession`
+/// asks for. `TransitionSuccessionMember : OwningMembership =
+/// ownedRelatedElement += TransitionSuccession`, so it is a member and no
+/// feature of the transition. The production names the metaclass
+/// `Succession`; the authors' own export of the library has the usage of it,
+/// as every other succession of SysML is one. Name resolution fills in the
+/// two ends.
+fn transition_succession(model: &mut Model, transition: ElementId) -> ElementId {
+    let succession = model.create(ElementKind::SuccessionAsUsage);
+    model.add_owned(transition, succession);
+    model.set_owning_member(succession);
+    succession
 }
 
 /// The loop an `until` written next closes, where the statement before
@@ -1107,8 +1129,8 @@ fn value_expression(
         built.expressions.push(expression);
         model.set(expression, "operator", Value::String(".".to_string()));
         hands_over(model, expression, None, &first, Some("in"), built);
-        results_in(model, expression);
         chains_through(model, expression, steps);
+        results_in(model, expression);
         represent_textually(model, expression, written.text().to_string().trim());
         return expression;
     }
@@ -1233,9 +1255,6 @@ fn value_expression(
                 if !indices.is_empty() {
                     hands_over_sequence(model, expression, written, &indices, built);
                 }
-                if !casts(written) {
-                    results_in(model, expression);
-                }
                 // `(that as SpatialItem).localClock` chains to a name,
                 // and the name is read from what the expression in
                 // front of the dot comes to
@@ -1244,6 +1263,9 @@ fn value_expression(
                     model.add_owned(expression, chains_to);
                     built.source.push((chains_to, written.clone()));
                     built.expressions.push(chains_to);
+                }
+                if !casts(written) {
+                    results_in(model, expression);
                 }
             }
         }
@@ -1885,6 +1907,9 @@ fn reify_action_arguments(
         if at == 0 && kind == ElementKind::AcceptActionUsage {
             waits_through = Some(parameter);
         }
+        if at == 0 && kind == ElementKind::AssignmentActionUsage {
+            reify_assigned(model, node, window, action, parameter, built);
+        }
         // `send new Sig(1) to p` writes what it sends straight after the
         // keyword, as any expression at all: `SendNode = ... 'send' (
         // NodeParameterMember ...`. Left out, the payload parameter has no
@@ -1915,6 +1940,37 @@ fn reify_action_arguments(
     if let Some(payload) = waits_through {
         reify_trigger(model, node, payload, built);
     }
+}
+
+/// What an assignment gives its value to.
+///
+/// `AssignmentTargetParameter : ReferenceUsage = ( ownedRelationship +=
+/// AssignmentTargetBinding '.' )?`, and a `FeatureChainMember` behind it:
+/// `assign b.c.n := 1` is handed `b`, and names `c.n` of it. Name resolution
+/// fills in what the names lead to.
+fn reify_assigned(
+    model: &mut Model,
+    node: &SyntaxNode,
+    window: TextRange,
+    action: ElementId,
+    target: ElementId,
+    built: &mut Built,
+) {
+    let Some(written) = operand_after_in(node, SyntaxKind::ASSIGN_KW, window) else {
+        return;
+    };
+    let steps = match chain_written(&written) {
+        Some((first, steps)) => {
+            let value = model.create(ElementKind::FeatureValue);
+            model.add_owned(target, value);
+            model.set(value, "featureWithValue", Value::Ref(target));
+            let expression = value_expression(model, value, &first, built);
+            model.set(value, "value", Value::Ref(expression));
+            steps
+        }
+        None => 1,
+    };
+    chains_through(model, action, steps);
 }
 
 /// What an `accept` waits for, where it waits for a time or a change.

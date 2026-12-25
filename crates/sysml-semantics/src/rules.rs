@@ -1714,6 +1714,9 @@ impl Scope<'_> {
         match (written.is_empty(), owns_it_as_a_feature, inside) {
             (false, _, _) => into.extend(written),
             (true, true, _) => into.extend(owner),
+            // the chain an expression owns is no part of what the
+            // expression is featured by
+            (true, false, Some(_)) if first_step.is_some() => {}
             (true, false, Some(inside)) => self.collect_featuring_types(inside, into),
             (true, false, None) => {}
         }

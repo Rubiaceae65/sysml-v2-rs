@@ -330,12 +330,7 @@ impl<'a> Generator<'a> {
         // A transition is not a connector: what it relates it relates
         // through the `Succession` it owns, and that is where its two
         // ends are.
-        let relates = model
-            .owned(usage)
-            .iter()
-            .copied()
-            .find(|&child| model.kind(child).is_a(ElementKind::SuccessionAsUsage))
-            .unwrap_or(usage);
+        let relates = sysml_model::transition_succession(model, usage).unwrap_or(usage);
         // the two unnamed chaining features are the ends, source first
         let ends: Vec<ElementId> = model
             .owned(relates)
@@ -951,11 +946,7 @@ impl<'a> Generator<'a> {
             let (relates, guard) = if kind == ElementKind::TransitionUsage {
                 // what a guarded succession relates it relates through the
                 // succession it owns
-                let relates = model
-                    .owned(child)
-                    .iter()
-                    .copied()
-                    .find(|&inner| model.kind(inner).is_a(ElementKind::SuccessionAsUsage))
+                let relates = sysml_model::transition_succession(model, child)
                     .ok_or("a guarded succession whose ends did not resolve")?;
                 let guard = match model.get(child, "guardExpression") {
                     Some(Value::RefList(guards)) => guards.first().copied(),

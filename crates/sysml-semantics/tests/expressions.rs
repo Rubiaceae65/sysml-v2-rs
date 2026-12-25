@@ -773,3 +773,240 @@ fn the_library_breaks_no_constraint_an_expression_is_held_to() {
         .collect();
     assert_eq!(said, Vec::<String>::new());
 }
+
+/// With the library at hand `a.b` still names `b`, and not the function `'.'`
+/// that every chain invokes.
+#[test]
+fn a_chain_names_its_feature_with_the_library_too() {
+    let mut ws = Workspace::new();
+    ws.load_dir(&sysml_corpus::library())
+        .expect("the library loads");
+    let file = ws.add_file(
+        "m.sysml",
+        "part def B { attribute n; } part one : B; part x { attribute p = one.n; }\n",
+    );
+    ws.resolve_files(&[file]);
+    let model = ws.model();
+    let roots = ws.file_roots(file).to_vec();
+    let own = roots.iter().flat_map(|&it| model.descendants(it));
+    let chain = own
+        .into_iter()
+        .find(|&it| model.kind(it) == ElementKind::FeatureChainExpression)
+        .unwrap();
+    let to = sysml_model::chained_to(model, chain).unwrap();
+    let to: Vec<_> = to.into_iter().map(|it| model.name(it)).collect();
+    assert_eq!(to, [Some("n")]);
+}
+
+/// A transition owns what its production writes, in that order: the source it
+/// names, a parameter, the trigger with its own, the guard, the effect and a
+/// succession that is a member and no feature (SysML 8.2.2.18.3). What the
+/// language adds to that says so of itself.
+#[test]
+fn a_transition_owns_what_its_production_writes() {
+    let mut ws = Workspace::new();
+    ws.add_file(
+        "m.sysml",
+        "item def Go; part def Box { state shut; } state def L { state off; state on; part box : Box;\n\
+         transition t first off accept g : Go if true do action a then on { action n; }\n\
+         transition u first box.shut then on; }\n",
+    );
+    ws.resolve_all();
+    assert!(ws.unresolved().is_empty(), "{:?}", ws.unresolved());
+    let model = ws.model();
+    let named = |of: &str| model.ids().find(|&it| model.name(it) == Some(of)).unwrap();
+    let owned = |of| {
+        let owned = model.owned(of).iter();
+        let kinds = owned.map(|&it| (model.kind(it), sysml_model::membership_kind(model, it)));
+        kinds.collect::<Vec<_>>()
+    };
+    let transition = named("t");
+    let kinds = owned(transition);
+    use ElementKind::*;
+    assert_eq!(kinds[0].0, Membership);
+    assert_eq!(
+        kinds[1..].iter().map(|it| it.0).collect::<Vec<_>>(),
+        [
+            ReferenceUsage,
+            ReferenceUsage,
+            AcceptActionUsage,
+            LiteralBoolean,
+            ActionUsage,
+            SuccessionAsUsage,
+            ActionUsage
+        ]
+    );
+    assert_eq!(kinds[6].1, OwningMembership);
+    let source = model.maybe(model.owned(transition)[0], "memberElement");
+    assert_eq!(source.unwrap().as_id(), Some(named("off")));
+
+    // the first end reaches the source, and nobody wrote that it does
+    let implied = |of| {
+        model
+            .owned(of)
+            .iter()
+            .any(|&it| model.flag(it, "isImplied"))
+    };
+    for (transition, from) in [(transition, "off"), (named("u"), "shut")] {
+        let succession = sysml_model::transition_succession(model, transition).unwrap();
+        let ends = model.owned(succession);
+        let ends: Vec<_> = ends
+            .iter()
+            .copied()
+            .filter(|&it| model.flag(it, "isEnd"))
+            .collect();
+        assert!(implied(ends[0]) && !implied(ends[1]));
+        let last = |end| sysml_model::end_reaches(model, end).last().copied();
+        let names = ends
+            .iter()
+            .map(|&it| model.name(last(it).unwrap()).unwrap());
+        assert_eq!(names.collect::<Vec<_>>(), [from, "on"]);
+    }
+    // the second parameter subsets the payload by the same rule
+    assert!(implied(model.owned(transition)[2]));
+
+    // a chain is a feature the transition owns as a member
+    assert_eq!(owned(named("u"))[0], (Feature, OwningMembership));
+}
+
+/// The braces of an effect without a name are the effect's, and the
+/// transition goes on behind them; a state's own `do action { .. }` stays.
+#[test]
+fn an_effect_without_a_name_has_its_body() {
+    let mut ws = Workspace::new();
+    let file = ws.add_file(
+        "m.sysml",
+        "action def D; state def L { do action { action w; } state off; state on;\n\
+         transition t first off do action { action k; } then on;\n\
+         transition u first on do action : D { action q; } then off { action r; } }\n",
+    );
+    ws.resolve_all();
+    let found = ws.findings(&[file]);
+    assert!(
+        found.syntax.is_empty() && found.names.is_empty(),
+        "{found:?}"
+    );
+    let model = ws.model();
+    let named = |of: &str| model.ids().find(|&it| model.name(it) == Some(of)).unwrap();
+    let holder = |of: &str| model.owner(named(of)).unwrap();
+    for (transition, inner, to) in [("t", "k", "on"), ("u", "q", "off")] {
+        let transition = named(transition);
+        let effect = model.maybe(transition, "effectAction").unwrap().as_ids();
+        assert_eq!(effect.unwrap(), [holder(inner)]);
+        assert_eq!(model.owner(holder(inner)), Some(transition));
+        let succession = sysml_model::transition_succession(model, transition).unwrap();
+        let related = model.maybe(succession, "relatedFeature").unwrap().as_ids();
+        assert_eq!(related.unwrap().last(), Some(&named(to)));
+    }
+    assert_eq!(holder("r"), named("u"));
+    assert_eq!(model.owner(holder("w")), Some(named("L")));
+}
+
+/// `assign b.c.n := 1` is handed `b` and names `c.n` of it (SysML 8.2.2.17.5):
+/// which `n` is given the value is in the model.
+#[test]
+fn what_an_assignment_reaches_through_is_kept() {
+    let mut ws = Workspace::new();
+    ws.add_file(
+        "m.sysml",
+        "part def C { attribute n; } part def B { part c : C; attribute m; }\n\
+         action def A { part one : B; part two : B; attribute k;\n\
+         assign one.c.n := 1; assign two.m := 2; assign k := that; }\n",
+    );
+    ws.resolve_all();
+    assert!(ws.unresolved().is_empty(), "{:?}", ws.unresolved());
+    let model = ws.model();
+    let name = |id| model.name(id).unwrap();
+    let assigned = model
+        .ids()
+        .filter(|&it| model.kind(it) == ElementKind::AssignmentActionUsage);
+    let assigned: Vec<_> = assigned
+        .map(|it| {
+            let target = model.owned(it)[0];
+            assert_eq!(model.kind(target), ElementKind::ReferenceUsage);
+            let through = sysml_model::handed_expression(model, target);
+            let through = through.and_then(|it| sysml_model::feature_named(model, it));
+            let steps = sysml_model::chained_to(model, it).unwrap();
+            let steps = steps.into_iter().map(name).collect::<Vec<_>>();
+            (through.map(name), steps.join("."))
+        })
+        .collect();
+    let said = |through, steps: &str| (through, steps.to_string());
+    assert_eq!(
+        assigned,
+        [
+            said(Some("one"), "c.n"),
+            said(Some("two"), "m"),
+            said(None, "k")
+        ]
+    );
+}
+
+/// An argument that names its parameter says which it is; one that stands in
+/// its place leaves that to be inferred.
+#[test]
+fn a_named_argument_is_no_implied_one() {
+    let mut ws = Workspace::new();
+    ws.add_file(
+        "m.sysml",
+        "calc def F { in p; in q; return r; } attribute def D { attribute m; }\n\
+         part x { attribute one = F(q = 1, p = 2); attribute two = F(1, 2); attribute three = new D(m = 1); }\n",
+    );
+    ws.resolve_all();
+    let model = ws.model();
+    let of = |name: &str| {
+        let holder = model
+            .ids()
+            .find(|&it| model.name(it) == Some(name))
+            .unwrap();
+        let below = model.descendants(holder).into_iter();
+        let below = below.filter(|&it| model.kind(it) == ElementKind::Redefinition);
+        let named = |it| model.redefined_feature(it).and_then(|it| model.name(it));
+        let all = below.map(|it| (named(it), model.flag(it, "isImplied")));
+        all.filter(|it| it.0 != Some("r")).collect::<Vec<_>>()
+    };
+    assert_eq!(of("one"), [(Some("q"), false), (Some("p"), false)]);
+    assert_eq!(of("two"), [(Some("p"), true), (Some("q"), true)]);
+    assert_eq!(of("three"), [(Some("m"), false)]);
+}
+
+/// A name in an argument is looked up outside the invocation, whatever the
+/// parameters of what is invoked have (KerML 8.2.3.5.1); and a chain that is
+/// what a calculation comes to is featured where its first step is.
+#[test]
+fn what_an_argument_names_is_no_member_of_what_is_invoked() {
+    let mut ws = Workspace::new();
+    ws.load_dir(&sysml_corpus::library())
+        .expect("the library loads");
+    ws.resolve_all();
+    for (text, of) in [
+        (
+            "part def D { attribute n; } part def C { part source : D; part target : D;\n\
+             constraint held { target.n == source.n } }\n",
+            "C",
+        ),
+        (
+            "part def Life { attribute n; } part def Loan { part life : Life; }\n\
+             calc def Renewals { in loan : Loan; loan.life.n }\n",
+            "Renewals",
+        ),
+    ] {
+        let mut ws = ws.clone();
+        let file = ws.add_file("m.sysml", text);
+        ws.resolve_files(&[file]);
+        let said = ws.check_rules(&[file]).violations;
+        let said: Vec<_> = said.iter().map(|it| it.rule).collect();
+        assert_eq!(said, Vec::<&str>::new(), "{text}");
+        let model = ws.model();
+        let roots = ws.file_roots(file).to_vec();
+        let own: Vec<_> = roots.iter().flat_map(|&it| model.descendants(it)).collect();
+        let mut own = own.into_iter();
+        let holder = own.find(|&it| model.name(it) == Some(of)).unwrap();
+        for it in model.descendants(holder) {
+            if model.kind(it) == ElementKind::FeatureReferenceExpression {
+                let from = sysml_model::feature_named(model, it).unwrap();
+                assert_eq!(model.owner(from), Some(holder), "{text}");
+            }
+        }
+    }
+}

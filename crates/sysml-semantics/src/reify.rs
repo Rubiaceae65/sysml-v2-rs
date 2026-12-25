@@ -11,7 +11,7 @@
 //! what an end reached through a chain participates in.
 
 use sysml_model::{ElementId, ElementKind, Value};
-use sysml_syntax::{Dialect, SyntaxKind, SyntaxNode, TextRange};
+use sysml_syntax::{Dialect, SyntaxKind, SyntaxNode, TextRange, TextSize};
 
 use crate::syntax::*;
 use crate::{Reached, Reference, ResolveStats, Workspace};
@@ -476,14 +476,8 @@ impl Workspace {
         // A transition relates its source and target through the
         // `Succession` it owns rather than by being a connector itself,
         // so that is where the two ends belong.
-        let holder = self
-            .model
-            .owned(id)
-            .iter()
-            .copied()
-            .find(|&child| self.model.kind(child).is_a(ElementKind::SuccessionAsUsage))
-            .filter(|_| self.model.kind(id).is_a(ElementKind::TransitionUsage))
-            .unwrap_or(id);
+        let transition = self.model.kind(id).is_a(ElementKind::TransitionUsage);
+        let holder = sysml_model::transition_succession(&self.model, id).unwrap_or(id);
         // An end the source declared -- `connect [1] e ::> a.p to [2] b;` --
         // is the builder's, and is not one to be made again here. Left
         // unclaimed, it was the `ReferenceUsage` end the `b` looked for, and
@@ -497,8 +491,18 @@ impl Workspace {
             .filter(|&it| self.model.flag(it, "isEnd") && self.source.contains_key(&it))
             .collect();
         self.claimed.extend(declared);
-        for step in reached {
+        let leaves = reached.len();
+        for (place, step) in reached.into_iter().enumerate() {
             match step {
+                // What a transition leaves is its own to say, and its
+                // succession has only to reach it.
+                Reached::Written(at, segments, steps, _)
+                    if transition && place == 0 && leaves == 2 =>
+                {
+                    let chain = self.steps_of(id, &segments, &steps);
+                    let end = self.leaves_from(id, holder, at, chain);
+                    self.stands_at.insert(end, at);
+                }
                 Reached::Written(at, segments, steps, cross) => {
                     let end = self.reify_end(holder, &segments, &steps, cross);
                     self.stands_at.insert(end, at);
@@ -506,6 +510,9 @@ impl Workspace {
                 // the end the statement leaves unwritten comes first
                 Reached::Beside(target) => {
                     let end = self.end_reaching(holder, vec![target], None);
+                    if transition {
+                        self.implied_source(end);
+                    }
                     self.stands_at.insert(end, node.text_range().start());
                 }
             }
@@ -826,14 +833,13 @@ impl Workspace {
         // `assign v := 1;` refers to `v` without owning it, which is the
         // one membership of an assignment that is not an owning one
         if kind == ElementKind::AssignmentActionUsage {
-            if let Some(target) = operand_after(node, SyntaxKind::ASSIGN_KW)
-                .and_then(|operand| resolve(self, operand))
-            {
-                self.reified(
-                    id,
-                    ElementKind::Membership,
-                    &[("memberElement", Value::Ref(target))],
-                );
+            let Some(operand) = operand_after(node, SyntaxKind::ASSIGN_KW) else {
+                return;
+            };
+            if let Some(target) = resolve(self, operand.clone()) {
+                let segments = operand_segments(&operand);
+                let steps = self.chain_steps(id, &segments, &operand_chain_steps(&operand));
+                self.leads_through(id, &steps[1.min(steps.len())..], target);
             }
             return;
         }
@@ -899,8 +905,11 @@ impl Workspace {
     }
     /// The feature `self` or `that` is a name of, where it was looked up as
     /// the type it is written in; anything else is what was found.
+    ///
+    /// That type may be a feature: `attribute a : T = that as T;` is written in
+    /// `a`, and the operand in an argument, which are types both.
     pub(crate) fn feature_meant(&mut self, found: ElementId, name: Option<&str>) -> ElementId {
-        if self.model.kind(found).is_a(ElementKind::Feature) {
+        if self.model.name(found) == name {
             return found;
         }
         let library = match name {
@@ -968,14 +977,72 @@ impl Workspace {
         steps: &[usize],
         cross: Option<ElementId>,
     ) -> ElementId {
-        let mut chain = Vec::new();
-        // the full path already resolved, so every prefix normally does too
-        for &depth in steps {
-            if let Some(step) = self.resolve_from(connector, &segments[..depth]) {
-                chain.push(step);
-            }
-        }
+        let chain = self.steps_of(connector, segments, steps);
         self.end_reaching(connector, chain, cross)
+    }
+    /// What each step of a name written in `from` reaches.
+    fn steps_of(
+        &mut self,
+        from: ElementId,
+        segments: &[String],
+        steps: &[usize],
+    ) -> Vec<ElementId> {
+        // the full path already resolved, so every prefix normally does too
+        steps
+            .iter()
+            .filter_map(|&depth| self.resolve_from(from, &segments[..depth]))
+            .collect()
+    }
+    /// The source a transition names, and the first end of its succession.
+    ///
+    /// `TransitionUsage = 'transition' ( UsageDeclaration 'first' )?
+    /// ownedRelationship += FeatureChainMember ...`: a `Membership` of the
+    /// feature named, or an `OwningMembership` of the chain written, before
+    /// everything else the transition is handed. The end of the succession is
+    /// an `EmptyEndMember`, and that it refers to the source is
+    /// `checkTransitionUsageSuccessionSourceSpecialization` asking for it.
+    fn leaves_from(
+        &mut self,
+        transition: ElementId,
+        succession: ElementId,
+        at: TextSize,
+        chain: Vec<ElementId>,
+    ) -> ElementId {
+        let (member, source) = match chain.as_slice() {
+            [only] => {
+                let only = *only;
+                let member = self.reified(
+                    transition,
+                    ElementKind::Membership,
+                    &[("memberElement", Value::Ref(only))],
+                );
+                (member, only)
+            }
+            _ => {
+                let props = [("chainingFeature", Value::RefList(chain.clone()))];
+                let source = self.reified(transition, ElementKind::Feature, &props);
+                self.model.set_owning_member(source);
+                self.chainings(source, chain);
+                (source, source)
+            }
+        };
+        self.model.order_owned(transition, |it| it != member);
+        self.stands_at.insert(member, at);
+        let end = self.end_reaching(succession, vec![source], None);
+        self.implied_source(end);
+        end
+    }
+    /// Say of the first end of a transition's succession that nobody wrote what
+    /// it refers to.
+    fn implied_source(&mut self, end: ElementId) {
+        let refers = self.model.owned(end).iter().copied();
+        let refers = refers
+            .filter(|&it| self.model.kind(it) == ElementKind::ReferenceSubsetting)
+            .collect::<Vec<_>>();
+        for it in refers {
+            self.model.set(it, "isImplied", Value::Bool(true));
+            self.model.set(end, "isImpliedIncluded", Value::Bool(true));
+        }
     }
     /// The cross multiplicity written before an end: the `[1]` of `connect
     /// [1] p1 to [0..*] p2`.
