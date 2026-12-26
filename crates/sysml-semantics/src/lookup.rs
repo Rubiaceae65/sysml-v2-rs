@@ -9,6 +9,7 @@
 //! What a lookup *finds* is here; what is then done with it is in `reify`.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use sysml_model::{ElementId, ElementKind, Value, Vis};
 use sysml_syntax::{SyntaxKind, SyntaxNode, TextRange};
@@ -633,7 +634,15 @@ impl Workspace {
         // -- what a supertype imports publicly or protectedly is inherited
         // with the rest of what it has: `inheritableMemberships` takes its
         // `nonPrivateMemberships`, imported ones included
-        for import in self.imports_of(ns) {
+        let imports = match self.imported.get(&ns) {
+            Some(known) => known.clone(),
+            None => {
+                let found: Rc<[ElementId]> = self.imports_of(ns).into();
+                self.imported.insert(ns, found.clone());
+                found
+            }
+        };
+        for &import in imports.iter() {
             let shown = match reach.access {
                 Access::Internal => true,
                 Access::Inherited => self.visibility(import) != Vis::Private,

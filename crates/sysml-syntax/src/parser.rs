@@ -78,6 +78,7 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
         stops_at_then: false,
         handed_body: false,
         gone_on_to: false,
+        listed: 0,
         declares_action: false,
         connector_ends: false,
         in_list: false,
@@ -215,6 +216,8 @@ struct Parser<'t> {
     pos: usize,
     builder: GreenNodeBuilder<'static>,
     errors: Vec<Diagnostic>,
+    /// How much of it was spent on the values of the lists around.
+    listed: usize,
     /// How much of [`MAX_DEPTH`] the tree under construction has spent.
     depth: usize,
     /// Set once the limit is reached; from then on the parser reports
@@ -406,12 +409,38 @@ impl Parser<'_> {
             self.depth += 1;
             return true;
         }
-        self.error(format!("nested more than {MAX_DEPTH} deep"));
+        let mut message = format!(
+            "nested more than {MAX_DEPTH} deep, which is as far as this reader goes: \
+             the limit is its own and not the language's"
+        );
+        if self.listed * 2 > MAX_DEPTH {
+            message.push_str(
+                ". A list nests one level for each value, and a longer one is written \
+                 as a list of lists, `((1, 2), (3, 4))`",
+            );
+        }
+        self.error(message);
         self.gave_up = true;
         while self.pos < self.tokens.len() {
             self.token_into_builder();
         }
         false
+    }
+
+    /// Claim the level the next value of a sequence is at. `(a, b, c)` is
+    /// flat as it is written and nests in the model, `SequenceOperatorExpression
+    /// = OwnedExpressionMember ',' SequenceExpressionListMember`: the third
+    /// value is three levels down, and a list of some thousands of values
+    /// overflowed the stack of whoever went through it.
+    fn deepen_for_a_value(&mut self) -> bool {
+        self.listed += 1;
+        self.deepen()
+    }
+
+    /// Give back the levels claimed for the values of a list.
+    fn end_of_list(&mut self, depth: usize, listed: usize) {
+        self.depth = depth;
+        self.listed = listed;
     }
 
     // --- node primitives ---------------------------------------------------
@@ -997,7 +1026,7 @@ impl Parser<'_> {
             self.expression();
             self.plain_target = false;
             self.named = true;
-        } else if matches!(self.current(), SEMICOLON | L_BRACE | BY_KW)
+        } else if ends_what_is_owed(self.current())
             && !(annotated
                 && matches!(
                     led,
@@ -1698,7 +1727,11 @@ impl Parser<'_> {
                 | ASSUME_KW | REQUIRE_KW | VERIFY_KW | FRAME_KW => {
                     if after_flow {
                         let nested = self.checkpoint();
-                        self.adapter_usage(nested);
+                        let outer = self.depth;
+                        if self.deepen() {
+                            self.adapter_usage(nested);
+                        }
+                        self.depth = outer;
                         return;
                     }
                     self.bump();
@@ -1825,7 +1858,12 @@ impl Parser<'_> {
         }
         self.bump(); // `else`
         let cp = self.checkpoint();
-        self.if_member(cp);
+        // the branch is an `if` inside this one, however flat it is written
+        let outer = self.depth;
+        if self.deepen() {
+            self.if_member(cp);
+        }
+        self.depth = outer;
         true
     }
 
@@ -2557,16 +2595,18 @@ impl Parser<'_> {
                 self.finish_node();
             }
             L_PAREN => {
+                let (outer, listed) = (self.depth, self.listed);
                 self.start_node(PAREN_EXPR);
                 self.bump();
                 if !self.at(R_PAREN) {
                     self.expr_bp(0);
                     while self.eat(COMMA) {
-                        if self.at(R_PAREN) {
+                        if self.at(R_PAREN) || !self.deepen_for_a_value() {
                             break;
                         }
                         self.expr_bp(0);
                     }
+                    self.end_of_list(outer, listed);
                 }
                 self.expect(R_PAREN);
                 self.finish_node();
@@ -2621,7 +2661,7 @@ impl Parser<'_> {
                         self.error("expected a function name after `->`");
                     }
                     match self.current() {
-                        L_PAREN => self.arg_list(),
+                        L_PAREN => self.arg_list(false),
                         L_BRACE => self.body_expr(),
                         // `xs->reduce max` and `xs->reduce '+'` hand over the
                         // function they name: `FunctionReferenceExpression =
@@ -2648,7 +2688,7 @@ impl Parser<'_> {
                 }
                 L_PAREN => {
                     self.start_node_at(cp, CALL_EXPR);
-                    self.arg_list();
+                    self.arg_list(false);
                     self.finish_node();
                     continue;
                 }
@@ -2656,10 +2696,12 @@ impl Parser<'_> {
                     self.start_node_at(cp, INDEX_EXPR);
                     self.bump();
                     if !self.at(R_BRACKET) {
+                        let (outer, listed) = (self.depth, self.listed);
                         self.expr_bp(0);
-                        while self.eat(COMMA) {
+                        while self.eat(COMMA) && self.deepen_for_a_value() {
                             self.expr_bp(0);
                         }
+                        self.end_of_list(outer, listed);
                     }
                     self.expect(R_BRACKET);
                     self.finish_node();
@@ -2668,7 +2710,7 @@ impl Parser<'_> {
                 HASH if self.nth(1) == L_PAREN => {
                     self.start_node_at(cp, INDEX_EXPR);
                     self.bump();
-                    self.arg_list();
+                    self.arg_list(true);
                     self.finish_node();
                     continue;
                 }
@@ -2705,8 +2747,10 @@ impl Parser<'_> {
         }
     }
 
-    /// `( expr, name = expr, ... )`
-    fn arg_list(&mut self) {
+    /// `( expr, name = expr, ... )`, whose arguments stand beside each
+    /// other; or the indices of `a#(1, 2)`, which are a sequence.
+    fn arg_list(&mut self, sequence: bool) {
+        let (outer, listed) = (self.depth, self.listed);
         self.start_node(ARG_LIST);
         self.bump();
         while !matches!(self.current(), R_PAREN | EOF) {
@@ -2726,10 +2770,16 @@ impl Parser<'_> {
             } else {
                 self.error_and_bump("expected an argument");
             }
-            if !self.eat(COMMA) {
+            if !self.eat(COMMA) || sequence && !self.deepen_for_a_value() {
                 break;
             }
+            if self.at(R_PAREN) && !sequence {
+                // `PositionalArgumentList = ArgumentMember ( ','
+                // ArgumentMember )*`
+                self.error("expected an argument after the `,`");
+            }
         }
+        self.end_of_list(outer, listed);
         self.expect(R_PAREN);
         self.finish_node();
     }

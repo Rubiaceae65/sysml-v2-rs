@@ -382,12 +382,13 @@ pub(crate) fn last_name_range(operand: &SyntaxNode) -> TextRange {
         .unwrap_or_else(|| operand.text_range())
 }
 
-/// Is there a `from` in this statement that `operand` stands before?
-/// That name is the dependency's own, not one of its clients.
-pub(crate) fn before_from(node: &SyntaxNode, operand: &SyntaxNode) -> bool {
+/// Where the last `from` of this statement stands. A name written before it
+/// is the dependency's own, not one of its clients.
+pub(crate) fn last_from(node: &SyntaxNode) -> Option<sysml_syntax::TextSize> {
     node.children_with_tokens()
         .filter(|part| part.kind() == SyntaxKind::FROM_KW)
-        .any(|from| operand.text_range().end() <= from.text_range().start())
+        .map(|from| from.text_range().start())
+        .last()
 }
 
 /// The metadata definition an `@name`/`#name` annotation names: the

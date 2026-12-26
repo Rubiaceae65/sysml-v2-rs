@@ -10,6 +10,26 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### What nests in the model counts as nesting
+
+`sysmlv2-syntax`, `sysmlv2-semantics`
+
+The parser reads nothing deeper than 512 levels, so that whoever goes
+through a tree has a stack that is enough. Three things nest in the model
+and were not counted, being flat as they are written: the values of a list
+(`(a, b, c)`, `a#(1, 2)`, `a[1, 2]`), an `else if`, and `then perform`. A
+list of some thousands of values overflowed the stack. Each takes its
+level now, and past the bound it is told of at its place; a longer list is
+written as a list of lists.
+
+`then event then event a;` and `f(1, )` lack what the grammar asks for,
+and are refused.
+
+A name found further out no longer goes through every member of each
+namespace on the way for its imports, nor a dependency through its whole
+statement for each name in it: a package of 43 000 attributes resolves in
+0.2 s where it took 2.9 s.
+
 ### A text with something missing is read to its end
 
 `sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`

@@ -667,6 +667,7 @@ impl Workspace {
         let file = self.file_of(id);
         let (mut clients, mut suppliers) = (Vec::new(), Vec::new());
         let mut supplying = false;
+        let from = last_from(node);
         for part in node.children_with_tokens() {
             if part.kind() == SyntaxKind::TO_KW {
                 supplying = true;
@@ -683,7 +684,7 @@ impl Workspace {
                         SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR | SyntaxKind::QUALIFIED_NAME
                     )
                 })
-                .filter(|operand| !before_from(node, operand))
+                .filter(|operand| from.is_none_or(|from| operand.text_range().end() > from))
             else {
                 continue;
             };

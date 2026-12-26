@@ -43,6 +43,7 @@ impl Workspace {
         // is the only one the file made stale, and every other index
         // dropped here was rebuilt, unchanged, under the next lookup.
         self.members.remove(&self.root);
+        self.imported.remove(&self.root);
         // And a name that answered to nothing from the root answered
         // against the files there were then. The one just added may be
         // the file it lives in -- which is how a workspace that asked

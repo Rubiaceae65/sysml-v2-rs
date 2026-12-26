@@ -69,6 +69,7 @@ pub use navigate::{is_one_name, refuse_name, RenameEdit, Renaming};
 use syntax::*;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use sysml_model::{build_into, ElementId, ElementKind, Model, Value, Vis};
 use sysml_syntax::{parse_dialect, Dialect, Parse, SyntaxKind, SyntaxNode, TextRange, TextSize};
@@ -465,6 +466,10 @@ pub struct Workspace {
     /// on a package of very many parts is what makes a project take
     /// minutes to open rather than seconds.
     members: HashMap<ElementId, HashMap<String, Vec<ElementId>>>,
+    /// The imports among the members of a namespace, kept as `members`
+    /// is and for the same reason: a name found further out asks every
+    /// namespace on the way for them.
+    imported: HashMap<ElementId, Rc<[ElementId]>>,
     /// What the pass under way has already reified, so that a second
     /// pass over the same declaration takes what the first one made
     /// instead of making it again, while a declaration that really
@@ -528,6 +533,7 @@ impl Clone for Workspace {
             visibilities: self.visibilities.clone(),
             semantic_bases: self.semantic_bases.clone(),
             members: self.members.clone(),
+            imported: self.imported.clone(),
             claimed: HashSet::new(),
             stands_at: HashMap::new(),
             statements: HashMap::new(),
@@ -583,6 +589,7 @@ impl Workspace {
             visibilities: HashMap::new(),
             semantic_bases: HashMap::new(),
             members: HashMap::new(),
+            imported: HashMap::new(),
             claimed: HashSet::new(),
             stands_at: HashMap::new(),
             statements: HashMap::new(),
