@@ -1007,6 +1007,45 @@ pub fn to_json(model: &Model) -> Json {
     to_json_with(model, &Extras::default())
 }
 
+/// What an import imports: what the resolver said, or -- for a model
+/// read from a document rather than resolved from text -- what the
+/// document said, which the model keeps.
+fn import_target(model: &Model, extras: &Extras, id: ElementId) -> Option<ElementId> {
+    extras.import_targets.get(&id).copied().or_else(|| {
+        ["importedMembership", "importedNamespace"]
+            .iter()
+            .find_map(|prop| model.maybe(id, prop).and_then(Value::as_id))
+    })
+}
+
+/// The `kind` of the membership `id` is owned through, where its metaclass
+/// has one: a transition feature's membership says which it is, and so do a
+/// state's subactions and a requirement's constraints, in their own
+/// vocabularies.
+fn membership_word(model: &Model, id: ElementId, kind: ElementKind) -> Option<&'static str> {
+    if kind == ElementKind::TransitionFeatureMembership {
+        return sysml_model::transition_role(model, id);
+    }
+    let role = model.member_role(id);
+    // the standard spells a state subaction's kind with the keyword that
+    // declared it
+    if kind == ElementKind::StateSubactionMembership {
+        return match role {
+            Some(Role::Entry) => Some("entry"),
+            Some(Role::Do) => Some("do"),
+            Some(Role::Exit) => Some("exit"),
+            _ => None,
+        };
+    }
+    // an assumption says so; a required constraint and a framed concern are
+    // both requirements
+    kind.is_a(ElementKind::RequirementConstraintMembership)
+        .then_some(match role {
+            Some(Role::Assume) => "assumption",
+            _ => "requirement",
+        })
+}
+
 /// One model being written out, and everything worked out about it once.
 ///
 /// This was eight closures stacked at the top of a five-hundred-line
@@ -1079,17 +1118,6 @@ impl Writing<'_> {
             false => named,
         };
         Some(self.reference(&held))
-    }
-
-    /// What an import imports: what the resolver said, or -- for a model
-    /// read from a document rather than resolved from text -- what the
-    /// document said, which the model keeps.
-    fn import_target(&self, id: ElementId) -> Option<ElementId> {
-        self.extras.import_targets.get(&id).copied().or_else(|| {
-            ["importedMembership", "importedNamespace"]
-                .iter()
-                .find_map(|prop| self.model.maybe(id, prop).and_then(Value::as_id))
-        })
     }
 
     /// A membership as [`Closures::owned_memberships`] names it: the
@@ -1358,31 +1386,7 @@ impl Writing<'_> {
                         .unwrap_or(Vis::Public)
                         .keyword()
                         .into(),
-                    // a transition feature's membership says which it is,
-                    // and so do a state's subactions and a requirement's
-                    // constraints, in their own vocabularies
-                    "kind" if kind == ElementKind::TransitionFeatureMembership => {
-                        sysml_model::transition_role(self.model, id).map_or(Json::Null, Json::from)
-                    }
-                    // the standard spells a state subaction's kind with the
-                    // keyword that declared it
-                    "kind" if kind == ElementKind::StateSubactionMembership => [
-                        (Role::Entry, "entry"),
-                        (Role::Do, "do"),
-                        (Role::Exit, "exit"),
-                    ]
-                    .iter()
-                    .find(|(role, _)| Some(*role) == self.model.member_role(id))
-                    .map_or(Json::Null, |(_, word)| Json::from(*word)),
-                    "kind" if kind.is_a(ElementKind::RequirementConstraintMembership) => {
-                        // an assumption says so; a required constraint and a
-                        // framed concern are both requirements
-                        if self.model.member_role(id) == Some(Role::Assume) {
-                            "assumption".into()
-                        } else {
-                            "requirement".into()
-                        }
-                    }
+                    "kind" => membership_word(self.model, id, kind).map_or(Json::Null, Json::from),
                     _ => default_for(meta),
                 };
                 object.insert(meta.name.into(), value);
@@ -1504,7 +1508,7 @@ impl Writing<'_> {
             }
             // an alias is a membership of its own, and is what is imported
             "importedMembership" if kind.is_a(ElementKind::MembershipImport) => Some(
-                self.import_target(id)
+                import_target(self.model, self.extras, id)
                     .and_then(
                         |target| match self.model.kind(target) == ElementKind::Membership {
                             true => Some(self.reference(&target)),
@@ -1517,7 +1521,7 @@ impl Writing<'_> {
                 Some(self.memberships(self.extras.imported.get(&id).map_or(&[][..], Vec::as_slice)))
             }
             "importedNamespace" if kind.is_a(ElementKind::NamespaceImport) => Some(
-                self.import_target(id)
+                import_target(self.model, self.extras, id)
                     .map_or(Json::Null, |it| self.reference(&it)),
             ),
             "isLibraryElement" => Some(self.extras.library.contains(&id).into()),

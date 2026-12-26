@@ -10,6 +10,14 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### What a model states is read off the model
+
+`sysmlv2-interchange`
+
+`stated` wrote every element as JSON and read it back, and worked out an
+identity for each element of the workspace to do so, however few were
+asked for. It reads the model now, and gives the same, value for value.
+
 ### What a statement counts it counts of what it writes it of
 
 `sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`

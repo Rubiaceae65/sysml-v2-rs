@@ -5,18 +5,21 @@
 //! what follows from the rest included. This is the same model without
 //! what follows: of each element, its memberships among them, the
 //! features [`ElementKind::stored_features`] names, and of those only the
-//! ones whose value is not the metamodel's default. It is worked out by
-//! the writer of the JSON, asked for fewer properties, so the two cannot
-//! say different things.
+//! ones whose value is not the metamodel's default.
+//!
+//! It is read off the model and not off the JSON, which names every
+//! element by an identity worked out from its path, of the whole model
+//! however little of it is asked for. The tests hold the two together,
+//! value for value, over the standard's own libraries.
 
 use std::collections::HashMap;
 
-use serde_json::Value as Json;
 use sysml_model::{
-    ElementId, ElementKind, FeatureMeta, FeatureType, Initial, Model, PrimitiveType, PropertyRef,
+    membership_kind, ElementId, ElementKind, FeatureMeta, FeatureType, Initial, Model,
+    PrimitiveType, PropertyRef, Value, Vis,
 };
 
-use crate::{bridged, related_to, relationships_of, writing, Extras};
+use crate::{bridged, import_target, membership_word, related_to, relationships_of, Extras, ENDS};
 
 /// An element as the standard counts them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -125,84 +128,232 @@ pub struct StatedElement {
 /// which the model keeps of it, is no element and not here
 /// ([`Model::is_kept_text`]).
 pub fn stated(model: &Model, extras: &Extras) -> Vec<StatedElement> {
-    let mut writing = writing(model, extras);
-    for (kind, features) in &mut writing.features {
-        *features = metas(*kind).map(|(_, meta)| meta).collect();
-    }
-    let mut subjects: HashMap<String, Subject> = HashMap::new();
-    for (&id, uuid) in &writing.uuids {
-        subjects.insert(uuid.to_string(), Subject::Element(id));
-    }
-    for (&id, uuid) in &writing.bridge_uuids {
-        subjects.insert(uuid.to_string(), Subject::MembershipOf(id));
-    }
-    let is_kept = |it: &Subject| {
-        let (Subject::Element(id) | Subject::MembershipOf(id)) = *it;
-        model.is_kept_text(id)
-    };
-    let written = writing.elements().chain(writing.bridges());
-    let all = written.map(|object| element(&object, &subjects));
-    all.filter(|one| !is_kept(&one.subject))
-        .map(|mut one| {
-            for (_, values) in &mut one.features {
-                values.retain(|value| !matches!(value, Stated::Element(it) if is_kept(it)));
+    let written = |id: &ElementId| !model.is_kept_text(*id) && !extras.omitted.contains(id);
+    let elements = model.ids().filter(written).map(Subject::Element);
+    let memberships = model
+        .ids()
+        .filter(written)
+        .filter(|&id| model.owner(id).is_some() && bridged(model, id))
+        .map(Subject::MembershipOf);
+    let mut stored: HashMap<ElementKind, Vec<Feature>> = HashMap::new();
+    elements
+        .chain(memberships)
+        .map(|subject| {
+            let kind = match subject {
+                Subject::Element(id) => model.kind(id),
+                Subject::MembershipOf(id) => membership_kind(model, id),
+            };
+            let features = stored.entry(kind).or_insert_with(|| metas(kind).collect());
+            let mut values: Vec<Vec<Stated>> = features
+                .iter()
+                .map(|(_, meta)| match subject {
+                    Subject::Element(id) => of_element(model, extras, id, meta),
+                    Subject::MembershipOf(id) => of_membership(model, id, kind, meta),
+                })
+                .collect();
+            if let Subject::Element(id) = subject {
+                fill_ends(model, id, features, &mut values);
             }
-            one.features.retain(|(_, values)| !values.is_empty());
-            one
+            let is_kept = |it: &Stated| match it {
+                Stated::Element(Subject::Element(id) | Subject::MembershipOf(id)) => {
+                    model.is_kept_text(*id)
+                }
+                _ => false,
+            };
+            let features = features
+                .iter()
+                .zip(values)
+                .filter_map(|(&(property, meta), mut values)| {
+                    values.retain(|it| !is_kept(it));
+                    (!values.is_empty() && !is_the_default(meta, &values))
+                        .then_some((property, values))
+                })
+                .collect();
+            StatedElement {
+                subject,
+                kind,
+                features,
+            }
         })
         .collect()
 }
 
-fn metas(kind: ElementKind) -> impl Iterator<Item = (PropertyRef, &'static FeatureMeta)> {
+/// A feature an element states, and what the metamodel says of it.
+type Feature = (PropertyRef, &'static FeatureMeta);
+
+fn metas(kind: ElementKind) -> impl Iterator<Item = Feature> {
     kind.stored_features()
         .iter()
         .filter_map(|&property| Some((property, property.meta()?)))
 }
 
-fn element(object: &Json, subjects: &HashMap<String, Subject>) -> StatedElement {
-    let subject = |reference: &Json| {
-        let id = reference["@id"].as_str().expect("a reference has an @id");
-        *subjects.get(id).expect("every @id written is an element's")
+/// The values of one feature of an element the model holds, less the ends
+/// it leaves to its owner ([`fill_ends`]).
+fn of_element(
+    model: &Model,
+    extras: &Extras,
+    id: ElementId,
+    meta: &'static FeatureMeta,
+) -> Vec<Stated> {
+    let kind = model.kind(id);
+    let one = |it: Option<Subject>| it.map(Stated::Element).into_iter().collect();
+    // what an import imports is a membership, which the model may keep as
+    // the element it holds
+    match meta.name {
+        "importedMembership" => {
+            return one(import_target(model, extras, id).and_then(|target| {
+                if model.kind(target) == ElementKind::Membership {
+                    Some(Subject::Element(target))
+                } else {
+                    bridged(model, target).then_some(Subject::MembershipOf(target))
+                }
+            }));
+        }
+        "importedNamespace" => {
+            return one(import_target(model, extras, id).map(Subject::Element));
+        }
+        _ => {}
+    }
+    if let Some(value) = model.maybe(id, meta.name) {
+        return values_of(meta, value);
+    }
+    let text = |it: Option<&str>| {
+        it.map(|it| Stated::String(it.to_string()))
+            .into_iter()
+            .collect()
     };
-    let kind = object["@type"]
-        .as_str()
-        .and_then(ElementKind::from_name)
-        .expect("every object has the name of a metaclass");
-    let features = metas(kind)
-        .filter_map(|(property, meta)| {
-            let values: Vec<Stated> = match &object[meta.name] {
-                Json::Null => Vec::new(),
-                Json::Array(values) => values.iter().map(|it| value(meta, it, &subject)).collect(),
-                one => vec![value(meta, one, &subject)],
-            };
-            (!values.is_empty() && !is_the_default(meta, &values)).then_some((property, values))
-        })
-        .collect();
-    StatedElement {
-        subject: subject(object),
-        kind,
-        features,
+    let short_name = || model.maybe(id, "declaredShortName").and_then(Value::as_str);
+    match meta.name {
+        "ownedRelationship" => relationships_of(model, id)
+            .into_iter()
+            .map(Stated::Element)
+            .collect(),
+        "ownedRelatedElement" => related_to(model, id)
+            .into_iter()
+            .map(|it| Stated::Element(Subject::Element(it)))
+            .collect(),
+        "visibility" if kind.is_a(ElementKind::Import) => {
+            let visibility = model.member_visibility(id).unwrap_or(Vis::Private);
+            vec![Stated::Literal(visibility.keyword().to_string())]
+        }
+        // a requirement's `reqId` redefines `declaredShortName`, and the
+        // notation has one place for the two
+        "reqId" => text(short_name()),
+        // an alias says itself what it calls its member
+        "memberName" => text(model.name(id)),
+        "memberShortName" => text(short_name()),
+        _ => unsaid(meta),
     }
 }
 
-fn value(meta: &FeatureMeta, written: &Json, subject: &dyn Fn(&Json) -> Subject) -> Stated {
-    let text = || match written {
-        Json::String(text) => text.clone(),
-        other => other.to_string(),
+/// The values of one feature of the membership `id` is owned through.
+fn of_membership(
+    model: &Model,
+    id: ElementId,
+    kind: ElementKind,
+    meta: &'static FeatureMeta,
+) -> Vec<Stated> {
+    match meta.name {
+        "ownedRelatedElement" => vec![Stated::Element(Subject::Element(id))],
+        "visibility" => {
+            let visibility = model.member_visibility(id).unwrap_or(Vis::Public);
+            vec![Stated::Literal(visibility.keyword().to_string())]
+        }
+        "kind" => membership_word(model, id, kind)
+            .map(|it| Stated::Literal(it.to_string()))
+            .into_iter()
+            .collect(),
+        _ => unsaid(meta),
+    }
+}
+
+/// The ends a relationship states: where it says one under none of the
+/// names its metaclass has for it, what owns it is its source, and what it
+/// owns its target.
+fn fill_ends(model: &Model, id: ElementId, features: &[Feature], values: &mut [Vec<Stated>]) {
+    let kind = model.kind(id);
+    if !kind.is_a(ElementKind::Relationship) {
+        return;
+    }
+    let Some((_, sources, targets)) = ENDS.iter().find(|(of, _, _)| kind.is_a(*of)) else {
+        return;
     };
+    // `annotatingElement` and `annotatedElement` are derived, and so are
+    // the ends of a connector: neither has one among what it states
+    for (names, is_source) in [(sources, true), (targets, false)] {
+        let at: Vec<usize> = names
+            .iter()
+            .filter_map(|name| features.iter().position(|(it, _)| it.name == *name))
+            .collect();
+        if at.is_empty() {
+            continue;
+        }
+        let said = at.iter().map(|&it| &values[it]).find(|it| !it.is_empty());
+        let end = said.cloned().unwrap_or_else(|| {
+            let of: Vec<ElementId> = if is_source {
+                model
+                    .owner(id)
+                    .filter(|_| !bridged(model, id))
+                    .into_iter()
+                    .collect()
+            } else {
+                // of what an import owns, it imports the filter package
+                // `import A::*[@Safety]` is written as
+                let import = kind.is_a(ElementKind::Import);
+                let mut related = related_to(model, id);
+                related.retain(|&it| !import || model.kind(it).is_a(ElementKind::Namespace));
+                related
+            };
+            of.into_iter()
+                .map(|it| Stated::Element(Subject::Element(it)))
+                .collect()
+        });
+        for it in at {
+            let many = features[it].1.many;
+            values[it] = end[..if many { end.len() } else { end.len().min(1) }].to_vec();
+        }
+    }
+}
+
+/// What a feature nothing is said of has: a flag its default, and any other
+/// nothing.
+fn unsaid(meta: &FeatureMeta) -> Vec<Stated> {
     match meta.ty {
-        FeatureType::Class(_) => Stated::Element(subject(written)),
-        FeatureType::Enumeration(_) => Stated::Literal(text()),
-        FeatureType::Data(PrimitiveType::Boolean) => Stated::Boolean(written == &Json::Bool(true)),
+        FeatureType::Data(PrimitiveType::Boolean) if !meta.many => {
+            vec![Stated::Boolean(meta.default.unwrap_or(false))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What the model holds of a feature, in the type the metamodel gives it.
+fn values_of(meta: &FeatureMeta, value: &Value) -> Vec<Stated> {
+    let text = match value {
+        Value::Ref(id) => return vec![Stated::Element(Subject::Element(*id))],
+        Value::RefList(ids) => {
+            let ids = ids.iter().copied();
+            return ids
+                .map(|id| Stated::Element(Subject::Element(id)))
+                .collect();
+        }
+        Value::Bool(it) => it.to_string(),
+        Value::Int(it) => it.to_string(),
+        Value::Real(it) => it.to_string(),
+        Value::Digits(it) | Value::String(it) => it.clone(),
+        Value::EnumLit(it) => (*it).to_string(),
+    };
+    vec![match meta.ty {
+        FeatureType::Class(_) => return Vec::new(),
+        FeatureType::Enumeration(_) => Stated::Literal(text),
+        FeatureType::Data(PrimitiveType::Boolean) => Stated::Boolean(value == &Value::Bool(true)),
         FeatureType::Data(PrimitiveType::Integer | PrimitiveType::UnlimitedNatural) => {
-            Stated::Integer(text())
+            Stated::Integer(text)
         }
         FeatureType::Data(PrimitiveType::Real) => {
-            let text = text();
             Stated::Real(sysml_model::decimal(&text).unwrap_or(text))
         }
-        FeatureType::Data(PrimitiveType::String) => Stated::String(text()),
-    }
+        FeatureType::Data(PrimitiveType::String) => Stated::String(text),
+    }]
 }
 
 /// Whether the values are what the metamodel says of a model that says
@@ -219,13 +370,27 @@ fn is_the_default(meta: &FeatureMeta, values: &[Stated]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value as Json;
+
     use super::*;
+    use crate::writing;
 
     fn read(source: &str) -> (Model, Extras) {
         let mut ws = sysml_semantics::Workspace::new();
         ws.add_file("m.sysml", source);
+        resolved(ws)
+    }
+
+    fn resolved(mut ws: sysml_semantics::Workspace) -> (Model, Extras) {
         ws.resolve_all();
-        (ws.model().clone(), Extras::default())
+        let mut extras = Extras::default();
+        let ids: Vec<ElementId> = ws.model().ids().collect();
+        for id in ids {
+            if let Some(target) = ws.import_of(id) {
+                extras.import_targets.insert(id, target);
+            }
+        }
+        (ws.model().clone(), extras)
     }
 
     fn feature<'a>(of: &'a StatedElement, name: &str) -> &'a [Stated] {
@@ -234,6 +399,180 @@ mod tests {
             .find(|(it, _)| it.name == name)
             .map_or(&[], |(_, values)| values)
     }
+
+    /// [`stated`] as the writer of the JSON has it: asked for the features
+    /// that are stored, and read back.
+    fn through_the_json(model: &Model, extras: &Extras) -> Vec<StatedElement> {
+        let mut writing = writing(model, extras);
+        for (kind, features) in &mut writing.features {
+            *features = metas(*kind).map(|(_, meta)| meta).collect();
+        }
+        let mut subjects: HashMap<String, Subject> = HashMap::new();
+        for (&id, uuid) in &writing.uuids {
+            subjects.insert(uuid.to_string(), Subject::Element(id));
+        }
+        for (&id, uuid) in &writing.bridge_uuids {
+            subjects.insert(uuid.to_string(), Subject::MembershipOf(id));
+        }
+        let is_kept = |it: &Subject| {
+            let (Subject::Element(id) | Subject::MembershipOf(id)) = *it;
+            model.is_kept_text(id)
+        };
+        let written = writing.elements().chain(writing.bridges());
+        let all = written.map(|object| element(&object, &subjects));
+        all.filter(|one| !is_kept(&one.subject))
+            .map(|mut one| {
+                for (_, values) in &mut one.features {
+                    values.retain(|value| !matches!(value, Stated::Element(it) if is_kept(it)));
+                }
+                one.features.retain(|(_, values)| !values.is_empty());
+                one
+            })
+            .collect()
+    }
+
+    fn element(object: &Json, subjects: &HashMap<String, Subject>) -> StatedElement {
+        let subject = |reference: &Json| {
+            let id = reference["@id"].as_str().expect("a reference has an @id");
+            *subjects.get(id).expect("every @id written is an element's")
+        };
+        let kind = object["@type"]
+            .as_str()
+            .and_then(ElementKind::from_name)
+            .expect("every object has the name of a metaclass");
+        let features = metas(kind)
+            .filter_map(|(property, meta)| {
+                let values: Vec<Stated> = match &object[meta.name] {
+                    Json::Null => Vec::new(),
+                    Json::Array(values) => {
+                        values.iter().map(|it| value(meta, it, &subject)).collect()
+                    }
+                    one => vec![value(meta, one, &subject)],
+                };
+                (!values.is_empty() && !is_the_default(meta, &values)).then_some((property, values))
+            })
+            .collect();
+        StatedElement {
+            subject: subject(object),
+            kind,
+            features,
+        }
+    }
+
+    fn value(meta: &FeatureMeta, written: &Json, subject: &dyn Fn(&Json) -> Subject) -> Stated {
+        let text = || match written {
+            Json::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        match meta.ty {
+            FeatureType::Class(_) => Stated::Element(subject(written)),
+            FeatureType::Enumeration(_) => Stated::Literal(text()),
+            FeatureType::Data(PrimitiveType::Boolean) => {
+                Stated::Boolean(written == &Json::Bool(true))
+            }
+            FeatureType::Data(PrimitiveType::Integer | PrimitiveType::UnlimitedNatural) => {
+                Stated::Integer(text())
+            }
+            FeatureType::Data(PrimitiveType::Real) => {
+                let text = text();
+                Stated::Real(sysml_model::decimal(&text).unwrap_or(text))
+            }
+            FeatureType::Data(PrimitiveType::String) => Stated::String(text()),
+        }
+    }
+
+    /// The same, of everything: each element, each feature, each value, in
+    /// the same order.
+    fn assert_both_ways(model: &Model, extras: &Extras) -> usize {
+        let (direct, json) = (stated(model, extras), through_the_json(model, extras));
+        for (one, other) in direct.iter().zip(&json) {
+            assert_eq!(one, other);
+        }
+        assert_eq!(direct.len(), json.len());
+        direct.len()
+    }
+
+    /// The two ways over the standard's own libraries with a model beside
+    /// them, as it is written, with what is implied, with the libraries left
+    /// out, and read back from a document.
+    #[test]
+    fn what_is_stated_of_the_libraries_is_what_the_json_says() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sysml-stdlib/library");
+        let files = sysml_semantics::model_files(&root);
+        assert!(
+            files.len() > 50,
+            "the libraries are part of this repository"
+        );
+        let mut ws = sysml_semantics::Workspace::new();
+        for path in &files {
+            let text = std::fs::read_to_string(path).unwrap();
+            ws.add_file(path.to_string_lossy(), &text);
+        }
+        let own = ws.add_file("m.sysml", EVERY_FORM);
+        ws.resolve_all();
+        ws.materialize_implied();
+        let mut extras = Extras::default();
+        let ids: Vec<ElementId> = ws.model().ids().collect();
+        for id in ids {
+            if let Some(target) = ws.import_of(id) {
+                extras.import_targets.insert(id, target);
+            }
+        }
+        let model = ws.model();
+        let whole = assert_both_ways(model, &extras);
+        assert!(whole > 100_000, "{whole}");
+        let mut below = model.owned(ws.root()).to_vec();
+        below.retain(|it| !ws.file_roots(own).contains(it));
+        while let Some(id) = below.pop() {
+            extras.omitted.insert(id);
+            below.extend(model.owned(id));
+        }
+        let alone = assert_both_ways(model, &extras);
+        assert!((200..2_000).contains(&alone), "{alone}");
+    }
+
+    /// The same of a model that was read from a document, which holds what
+    /// the notation leaves out.
+    #[test]
+    fn what_a_document_states_is_what_the_json_says() {
+        let mut ws = sysml_semantics::Workspace::new();
+        ws.add_file("m.sysml", EVERY_FORM);
+        ws.add_file("k.kerml", ON_THEIR_OWN);
+        let (model, extras) = resolved(ws);
+        assert_both_ways(&model, &extras);
+        let (back, _) = crate::from_json(&crate::to_json_with(&model, &extras)).unwrap();
+        assert_both_ways(&back, &Extras::default());
+    }
+
+    /// Relationships that stand on their own, with ends that are nowhere
+    /// among them: what owns those is no end of them.
+    const ON_THEIR_OWN: &str = "package K { class A; class B; feature f : A; feature g : A;
+        specialization s subclassifier A specializes B; specialization subclassifier Gone specializes B;
+        subset f subsets g; redefinition f redefines Lost; specialization typing f typed by B;
+        conjugation c conjugate A ~ B; disjoining d disjoint A from B; disjoint Gone from B;
+        inverting inverse f of g; featuring t of f by A; featuring of Lost by A; import Gone::*[@A]; }";
+
+    /// A model with each relationship that has ends, each membership that
+    /// has a kind and each literal.
+    const EVERY_FORM: &str = "package P { doc /* d */ comment about W /* c */
+        private part def W; public import P::A::*; private import P::C; import P::*[@M];
+        metadata def M; #M part marked; dependency from C to W, A; alias D for C; alias <'e'> E for P::C::w;
+        abstract part def C { part w : W[4] ordered nonunique; in ref x : C; protected attribute n = 1 + 2; }
+        part def B :> C { part :>> w; part y :> w; } package A { part def Q; }
+        enum def K { a; b; } calc def F { in x : K; return : K; x } constraint def G { 1 < 2.5 }
+        port def I { out item i; } port def J { in item i; } part p { port q : ~I; } part r { port q : I; }
+        connect p.q to r.q; interface def N { end a : I; end b : ~I; } connection def Z { end part a : W; end part b : W; }
+        requirement def <'R-1'> R { subject s; actor u; stakeholder h; assume constraint { true } require constraint { 1 < 2 } frame concern k; }
+        concern k; requirement <'r-1'> rq : R; satisfy rq by p; assert not constraint { false }
+        verification def V { objective { verify rq; } } use case def U { subject s; objective { doc /* o */ } include use case v; }
+        state def S { entry action a; do action b; exit action c; state d; state e parallel { }
+            transition t first d accept W via p if 1 < 2 do action z then e; }
+        action def T { in a; out b = a; accept after 5; then send 1 to p; if 1 < 2 { } while false { } for i in 1..3 { } assign b := 2; }
+        individual part def Y; snapshot part sn; timeslice part ts; allocation def L; allocate p to r;
+        view def VD { render rendering as; } view vw : VD { expose P::**; expose C; } viewpoint vp; variation part vr { variant part v1; }
+        attribute five = \"five\"; attribute big = 123456789012345678901; attribute far = 1.5e400; attribute minus = -2.50;
+        attribute default later default = 3; attribute at := 4; attribute xs; attribute ys = xs.?{ in y; y > 0 }; attribute zs = xs#(1);
+        rep inOCL language \"ocl\" /* true */ part nowhere : Gone; import Lost::*; import Lost::Too; }";
 
     /// Nothing is stated twice, and what is stated is what the JSON says:
     /// each value of a stored feature is the JSON's, and one that is not
@@ -246,6 +585,7 @@ mod tests {
              \tattribute n = 1 + 2; } alias D for C; dependency from C to W; }",
         );
         let json = crate::to_json(&model);
+        assert_both_ways(&model, &extras);
         let all = stated(&model, &extras);
         // the JSON has the texts kept of the expressions, each with the
         // membership that owns it
