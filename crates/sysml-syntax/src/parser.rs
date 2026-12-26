@@ -77,6 +77,7 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
         declaring_effect: false,
         stops_at_then: false,
         handed_body: false,
+        gone_on_to: false,
         declares_action: false,
         connector_ends: false,
         in_list: false,
@@ -90,6 +91,8 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
     // the word stood for its name: said in the order of the text.
     let root = SyntaxNode::new_root(green.clone());
     let as_names = crate::reserved::as_names(&root);
+    // a word that stood for a name introduces nothing
+    errors.retain(|said| !as_names.iter().any(|found| found.range == said.range));
     let joined = crate::reserved::joined_to_a_declaration(&root)
         .into_iter()
         // A word told of already, by the parser or as a name, is told of once.
@@ -136,6 +139,72 @@ enum Licence {
     Next,
     /// Anywhere in the tail.
     Throughout,
+}
+
+/// The words a statement goes on with that introduce something, so that it
+/// has to follow them.
+fn owes_what_follows(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        TO_KW
+            | FROM_KW
+            | VIA_KW
+            | BY_KW
+            | OF_KW
+            | UNTIL_KW
+            | WHILE_KW
+            | AT_KW
+            | AFTER_KW
+            | WHEN_KW
+            | FIRST_KW
+            | ACCEPT_KW
+            | ASSIGN_KW
+            | CONNECT_KW
+            | BIND_KW
+            | ALLOCATE_KW
+            | COMMA
+    )
+}
+
+/// The words that introduce an `OwnedExpression`, which may be a body,
+/// `while { n > 1 } { }`, or a choice, `after if c ? 1 else 2`:
+/// `BaseExpression = ... | BodyExpression`.
+fn introduces_an_expression(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        VIA_KW | UNTIL_KW | WHILE_KW | AT_KW | AFTER_KW | WHEN_KW | ASSIGN_KW
+    )
+}
+
+/// What cannot be the thing such a word introduces: the end of the
+/// statement, or the next word that introduces something of its own.
+fn ends_what_is_owed(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SEMICOLON
+            | L_BRACE
+            | THEN_KW
+            | DO_KW
+            | IF_KW
+            | TO_KW
+            | FROM_KW
+            | VIA_KW
+            | BY_KW
+            | COMMA
+            | EQ
+            | COLON_EQ
+    )
+}
+
+/// A keyword as it is written, for a message.
+fn said(kind: SyntaxKind) -> String {
+    match kind {
+        COMMA => String::from("`,`"),
+        _ => crate::KEYWORDS
+            .iter()
+            .find(|(_, keyword, _)| *keyword == kind)
+            .map_or_else(|| format!("{kind:?}"), |(word, ..)| format!("`{word}`")),
+    }
 }
 
 struct Parser<'t> {
@@ -190,6 +259,10 @@ struct Parser<'t> {
     /// is handed, `if c action t { } else ...`, whose `else` is the
     /// node's own and not this declaration's.
     handed_body: bool,
+    /// The declaration to come is one another goes on to -- `end [1] #M
+    /// feature x`, `then action b` -- and so a usage: a definition stands
+    /// by itself.
+    gone_on_to: bool,
     /// Set for the tail of an `action` usage, which may go on to the node it
     /// names: `action q if c action t { }`.
     declares_action: bool,
@@ -226,6 +299,25 @@ impl Parser<'_> {
             }
         }
         false
+    }
+
+    /// Whether what stands in the braces here is followed by a body, or by
+    /// the `action` that is handed one.
+    fn is_followed_by_a_body(&self) -> bool {
+        let mut depth = 0_usize;
+        let after = self.tokens[self.pos..]
+            .iter()
+            .filter(|t| !t.kind.is_trivia())
+            .skip_while(|t| {
+                match t.kind {
+                    L_BRACE => depth += 1,
+                    R_BRACE => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                depth > 0
+            })
+            .nth(1);
+        after.is_some_and(|t| matches!(t.kind, L_BRACE | ACTION_KW))
     }
 
     /// Is the n-th upcoming non-trivia token a name spelled `word`?
@@ -660,8 +752,19 @@ impl Parser<'_> {
         self.opt_short_name();
         self.named = self.at_name();
         self.opt_name();
+        self.goes_on_to_a_body("a package");
         self.element_tail();
         self.finish_node();
+    }
+
+    /// Whether a declaration that is a name and a body and nothing between
+    /// them -- `PackageDeclaration = 'package' Identification`, an import, an
+    /// alias -- goes on to its body. `package P [1] { }` was read without a
+    /// word, and the count was nowhere in the model.
+    fn goes_on_to_a_body(&mut self, what: &str) {
+        if !matches!(self.current(), SEMICOLON | L_BRACE | R_BRACE | EOF) {
+            self.error(format!("{what} goes on to its body: expected `;` or `{{`"));
+        }
     }
 
     /// `import all? A::B(::* | ::**)? [filter]* Body`
@@ -681,6 +784,7 @@ impl Parser<'_> {
         }
         // `import SI::mm mm;` imports one name, and nothing follows it
         self.named = true;
+        self.goes_on_to_a_body("an import");
         self.element_tail();
         self.finish_node();
     }
@@ -694,6 +798,7 @@ impl Parser<'_> {
         self.expect(FOR_KW);
         self.qualified_name_chain();
         self.named = true;
+        self.goes_on_to_a_body("an alias");
         self.element_tail();
         self.finish_node();
     }
@@ -869,7 +974,9 @@ impl Parser<'_> {
             self.error_and_bump("this is written twice");
         }
         self.eat(NOT_KW);
+        let before = self.pos;
         self.opt_prefix_metadata(); // `assume #goal constraint c;`
+        let annotated = self.pos != before;
         if self.current().is_def_kind_kw() {
             self.def_kind_keywords();
             self.opt_short_name();
@@ -890,6 +997,20 @@ impl Parser<'_> {
             self.expression();
             self.plain_target = false;
             self.named = true;
+        } else if matches!(self.current(), SEMICOLON | L_BRACE | BY_KW)
+            && !(annotated
+                && matches!(
+                    led,
+                    ASSUME_KW | REQUIRE_KW | FRAME_KW | VERIFY_KW | RENDER_KW
+                ))
+        {
+            // `perform ;`, `satisfy by p;`: `OwnedReferenceSubsetting` or
+            // the kind keyword of a declaration, and here is neither.
+            // `require #goal;` is whole: `( UsageExtensionKeyword*
+            // 'constraint' | UsageExtensionKeyword+ )
+            // ConstraintUsageDeclaration`, and so are the members of its
+            // shape
+            self.error(format!("what {} introduces is missing", said(led)));
         }
         self.element_tail();
         self.finish_node();
@@ -919,6 +1040,16 @@ impl Parser<'_> {
         // user-defined keywords the model declares come after it, so
         // `actor #safetyEngineer a;` is a member of a requirement.
         self.opt_prefix_metadata();
+        if led == VARIANT_KW
+            && self.tokens[..self.pos]
+                .iter()
+                .rfind(|t| !t.kind.is_trivia())
+                .is_some_and(|t| t.kind == VARIANT_KW)
+            && matches!(self.current(), SEMICOLON | L_BRACE)
+        {
+            // `variant ;`: every `VariantUsageElement` says what it is
+            self.error("what `variant` introduces is missing");
+        }
         // `return ref result[0..*] { ... }`: what stands between the keyword
         // and the name says how the usage is, `RefPrefix`, and the name is
         // the one it declares. Read as a reference, it was the name of
@@ -986,6 +1117,7 @@ impl Parser<'_> {
     fn definition_or_usage_inner(&mut self, cp: Checkpoint) {
         let effect = std::mem::take(&mut self.declaring_effect);
         let handed = std::mem::take(&mut self.handed_body);
+        let gone_on_to = std::mem::take(&mut self.gone_on_to);
         let mut ended = false;
         let mut prefixed = false;
         let mut written: Vec<SyntaxKind> = Vec::new();
@@ -1046,6 +1178,11 @@ impl Parser<'_> {
         } else {
             USAGE
         };
+        if gone_on_to && node == DEFINITION {
+            // `for #M part def P { }` was read without a word, and the
+            // definition taken for the body of the loop
+            self.error("a definition stands by itself: a declaration goes on to a usage");
+        }
         self.start_node_at(cp, node);
         self.eat(DEF_KW);
         self.eat(ALL_KW); // `struct all Curve` — sufficiency marker
@@ -1210,6 +1347,11 @@ impl Parser<'_> {
         // the lead-in, so `then action { ... }` reads alike whether the
         // `then` opened the statement or came part-way through it.
         let mut previous = led;
+        // where that stands: the last token read
+        let mut previous_range = self.tokens[..self.pos]
+            .iter()
+            .rfind(|t| !t.kind.is_trivia())
+            .map_or(0..0, |t| t.range.clone());
         let handed = std::mem::take(&mut self.handed_body);
         // `if c action t { }` and `while c action b { }` hand the node its
         // body as a declaration: `ActionBodyParameter = ( 'action'
@@ -1267,6 +1409,24 @@ impl Parser<'_> {
         // of `ordered` and `nonunique`. A word that joins a second
         // operand -- `connect a to b`, `first a then b` -- starts afresh.
         let mut given: Vec<SyntaxKind> = Vec::new();
+        // What the statement has yet to say before it may end: a `while`,
+        // an `if` and a `for` hand on to a body, and `assign` gives a value
+        let owes = |kind: SyntaxKind| match kind {
+            WHILE_KW | FOR_KW => Some("`{`: a loop goes on to the body it repeats"),
+            IF_KW => Some("`{` or `then`: an `if` goes on to what it decides"),
+            ASSIGN_KW => Some("`:=`: `assign` goes on to the value it gives"),
+            DEPENDENCY_KW => Some("`to`: a dependency goes on to what it depends on"),
+            _ => None,
+        };
+        let mut owing = owes(led).map(|what| (what, previous_range.clone()));
+        // the word before this tail, which `led` does not say of a declaration
+        let mut after_a_kind = self.tokens[..self.pos]
+            .iter()
+            .rfind(|t| !t.kind.is_trivia())
+            .map(|t| t.kind);
+        let mut stands_for_a_name = false;
+        let mut sends = led == SEND_KW;
+        let mut loops = led == FOR_KW;
         loop {
             let here = self.current();
             // no keyword of a statement is written twice in a row, and
@@ -1355,6 +1515,51 @@ impl Parser<'_> {
                         | ABOUT_KW
                 ),
             );
+            // A word that introduces something is followed by it: `connect p
+            // to ;`, `accept S via ;`, `loop { } until ;` and `dependency p
+            // to q, ;` were read as statements that say less than was
+            // written, and nobody was told.
+            // Said at the word, and not of one that is refused itself.
+            let range = std::mem::replace(&mut previous_range, self.current_range());
+            sends |= here == SEND_KW;
+            loops |= here == FOR_KW;
+            // `send 1 to { p };`, `for i in { xs } { }`, and `to` is an
+            // expression in a `send` alone
+            let asks = !was_operand
+                && (introduces_an_expression(previous)
+                    || sends && previous == TO_KW
+                    || loops && previous == IN_KW);
+            // `part after { }`: the word stands where the name does, and is
+            // told of as one. `action while { c } { }` goes on to a body.
+            let named_so = std::mem::replace(
+                &mut stands_for_a_name,
+                after_a_kind.take().unwrap_or(previous).is_def_kind_kw() && !was_operand,
+            ) && !(previous == WHILE_KW && self.is_followed_by_a_body());
+            let begins = asks && !named_so && matches!(here, L_BRACE | IF_KW);
+            let ends = here == SEMICOLON || here == L_BRACE && !begins;
+            match (here, owing.take()) {
+                // a body is what a loop and an `if` go on to
+                (L_BRACE, Some((what, _)))
+                    if ends && [owes(WHILE_KW), owes(IF_KW)].contains(&Some(what)) => {}
+                (THEN_KW | COLON_EQ, _) => {}
+                (TO_KW, Some((what, _))) if owes(DEPENDENCY_KW) == Some(what) => {}
+                (_, Some((what, at))) if ends => self.error_at(&at, format!("expected {what}")),
+                (_, before) => {
+                    owing = owes(here)
+                        .filter(|_| !begins)
+                        .map(|what| (what, self.current_range()))
+                        .or(before);
+                }
+            }
+            let owed =
+                !was_operand && !begins && owes_what_follows(previous) && ends_what_is_owed(here)
+                    || here == SEMICOLON && matches!(previous, THEN_KW | ELSE_KW);
+            if owed {
+                self.error_at(
+                    &range,
+                    format!("what {} introduces is missing", said(previous)),
+                );
+            }
             let was_counted = std::mem::replace(&mut counted, here == L_BRACKET);
             let after_flow = matches!(previous, THEN_KW | ELSE_KW | FIRST_KW);
             let after_connect = matches!(previous, CONNECT_KW | ALLOCATE_KW);
@@ -1370,6 +1575,10 @@ impl Parser<'_> {
                     self.bump();
                     self.finish_node();
                     return;
+                }
+                L_BRACE if begins => {
+                    self.expression();
+                    operand = true;
                 }
                 L_BRACE => {
                     self.body();
@@ -1410,6 +1619,10 @@ impl Parser<'_> {
                 // `connect ([1] w.a, [1] w.b, [2] w.c)` lists the ends
                 L_PAREN if self.at_param_list() && after_connect => self.connector_ends(),
                 L_PAREN if self.at_param_list() => self.param_list(),
+                L_PAREN if after_connect => {
+                    self.expression();
+                    self.ends_with_an_end();
+                }
                 L_PAREN => self.expression(),
                 // statement continuation keywords and misc glue
                 // `flow f of Fuel from a to b` carries a payload; KerML's
@@ -1516,6 +1729,7 @@ impl Parser<'_> {
                 // being read as part of the one already open.
                 HASH if self.nth_starts_qualified(1) && may_declare => {
                     let nested = self.checkpoint();
+                    self.gone_on_to = true;
                     self.definition_or_usage(nested);
                     return;
                 }
@@ -1536,6 +1750,7 @@ impl Parser<'_> {
                 {
                     let nested = self.checkpoint();
                     self.declaring_effect = after_do;
+                    self.gone_on_to = true;
                     self.definition_or_usage(nested);
                     if after_do && self.at(THEN_KW) {
                         continue;
@@ -1585,7 +1800,7 @@ impl Parser<'_> {
                     operand = true;
                 }
                 _ if self.at_expr_start() => {
-                    self.guard = here == IF_KW;
+                    self.guard = here == IF_KW && !asks;
                     // `action q if c action t { }`: a named `if` is handed
                     // its body as one without a name is
                     hands |= names_a_node && self.guard;
@@ -1851,6 +2066,10 @@ impl Parser<'_> {
         // and `*` alone is the literal it is anywhere else.
         if self.at_expr_start() {
             self.expr_bp(0);
+        } else if self.at(R_BRACKET) {
+            // `MultiplicityRange = '[' ( MultiplicityExpressionMember '..'
+            // )? MultiplicityExpressionMember ']'`
+            self.error("expected a bound: a multiplicity is one bound or one range");
         }
         if !matches!(
             self.current(),
@@ -1916,6 +2135,39 @@ impl Parser<'_> {
         self.connector_ends = true;
         self.param_list();
         self.connector_ends = false;
+        self.ends_with_an_end();
+    }
+
+    /// An error at a place already read past, said in the order of the text
+    /// and not of a place that is refused already.
+    fn error_at(&mut self, range: &std::ops::Range<usize>, message: impl Into<String>) {
+        let said = Diagnostic::new(range, message);
+        if self.gave_up || self.errors.iter().any(|it| it.range == said.range) {
+            return;
+        }
+        let at = self
+            .errors
+            .iter()
+            .rposition(|it| it.range.start() <= said.range.start())
+            .map_or(0, |last| last + 1);
+        self.errors.insert(at, said);
+    }
+
+    /// Whether the list of ends just read ends with one: `connect (p, );`
+    /// lists nothing after its `,`, where a sequence may be written so.
+    /// `NaryConnectorPart = '(' ConnectorEndMember ',' ConnectorEndMember
+    /// ( ',' ConnectorEndMember )* ')'`.
+    fn ends_with_an_end(&mut self) {
+        let mut read = self.tokens[..self.pos]
+            .iter()
+            .rev()
+            .filter(|t| !t.kind.is_trivia());
+        if let (Some(R_PAREN), Some(comma)) = (read.next().map(|t| t.kind), read.next()) {
+            if comma.kind == COMMA {
+                let at = comma.range.clone();
+                self.error_at(&at, "what `,` introduces is missing");
+            }
+        }
     }
 
     fn param(&mut self) {
@@ -3726,5 +3978,138 @@ mod tests {
             last_usage_shape(&check_ok("part def P { metadata M; }")),
             [TYPING, BODY]
         );
+    }
+
+    /// A word that introduces an expression, where a name stands, is told of
+    /// as the name it is not, whatever its body holds.
+    #[test]
+    fn a_word_that_introduces_an_expression_is_no_name() {
+        for word in ["after", "at", "until", "via", "when", "while", "assign"] {
+            for text in [
+                format!("part def A {{ part {word} {{ part q; }} part r; }}"),
+                format!("part def A {{ end part {word} {{ }} }}"),
+                format!("action def A {{ action {word} {{ }} }}"),
+            ] {
+                let said = format!("`{word}` is reserved; write `'{word}'` to use it as a name");
+                let errors = parse(&text);
+                let errors: Vec<_> = errors.errors().iter().map(|e| &e.message).collect();
+                assert_eq!(errors, [&said], "for {text}");
+            }
+        }
+    }
+
+    /// What the grammar of the textual notation gives is read, and what it
+    /// asks for and is not written is told: neither list is the other's.
+    #[test]
+    fn a_statement_says_all_the_grammar_asks_of_it() {
+        for whole in [
+            "action def A { attribute n; while { true } { } }",
+            "action def A { attribute n; action while { n > 1 } { } }",
+            "action def A { attribute n; while { n > 1 } { } }",
+            "action def A { loop { } until { true }; }",
+            "action def A { action a if { true } { } }",
+            "action def A { if { true } { } else { } }",
+            "action def A { accept when { true }; }",
+            "action def A { accept after { 5 }; }",
+            "action def A { accept at { 5 }; }",
+            "action def A { port p; send 1 via { p }; }",
+            "action def A { port p; send 1 to { p }; }",
+            "action def A { attribute n; assign n := { 1 }; }",
+            "action def A { attribute n; for i in { 1 } { } }",
+            "action def A { attribute n; for in n { } }",
+            "action def A { action a; perform action; perform action { } }",
+            "occurrence def A { event occurrence; }",
+            "requirement def A { require #goal; assume constraint; frame concern; }",
+            "state def A { state s; state t; transition first s do then t; }",
+            "state def A { state s; state t; transition first s accept :Sig then t; }",
+            "state def A { state s; accept :Sig then s; }",
+            "action def A { action a; first a; then a; }",
+            "action def A { action a; action b; first a then b; }",
+            "action def A { action a; if true then a; else a; }",
+            "part def A { attribute x = (1, ); }",
+            "part def A { part p; alias for p; }",
+            "part def A { satisfy requirement; }",
+            "part def A { satisfy requirement r by A; }",
+            "part def A { assert constraint { true } }",
+            "interface def I { end; end { } }",
+            "part def A { part p; part q; #M connect p to q; }",
+            "part def A { part p; metadata M about p; }",
+            "action def A { attribute n; accept after if true ? 1 else 2; }",
+            "action def A { attribute n; action a while n > 1 { } }",
+            "action def A { attribute n; for i in { n } { } }",
+            "state def A { state s; state t; transition first s if true then t; }",
+            "state def A { state s; state t; transition first s accept after 5 if true do then t; }",
+            "action def A { attribute n; action a assign n := 1; then assign n := 2; }",
+            "action def A { attribute n; action a; action b; if true { } else if false { } else { } }",
+            "action def A { attribute n; loop action b { } until n > 1; }",
+            "action def A { attribute n; while true action b { } }",
+            "action def A { action a; if true then a; }",
+            "action def A { action a; succession first a if true then a; }",
+            "requirement def A { assume #goal constraint c { } }",
+            "variation part def V { variant part v; }",
+        ] {
+            assert_eq!(parse(whole).errors(), &[], "for {whole}");
+        }
+        for unfinished in [
+            "action def A { attribute n; while { } }",
+            "action def A { attribute n; while n; }",
+            "action def A { attribute n; if n; }",
+            "action def A { if { } }",
+            "action def A { if then a; }",
+            "action def A { accept when ; }",
+            "action def A { accept via p; }",
+            "action def A { attribute n; for i in { } }",
+            "part def A { part p; part q; connect (p, ); }",
+            "part def A { part p; part q; connect (p, q, ); }",
+            "part def A { part p; part q :> p, ; }",
+            "part def A { part q :> ; }",
+            "part def A { part q : ; }",
+            "part def A { attribute x = ; }",
+            "part def A { attribute x = 1 + ; }",
+            "part def A { attribute x [ ] ; }",
+            "part def A { part p; part q; connect p to q, ; }",
+            "action def A { succession flow from a to ; }",
+            "part def A { assert ; }",
+            "requirement def A { require ; }",
+            "requirement def A { frame ; }",
+            "requirement def A { assume { } }",
+            "occurrence def A { event ; }",
+            "part def A { include ; }",
+            "part def A { part p { alias x for p [1]; } }",
+            "package A { alias x for p [1] ; part p; }",
+            "package A { alias x for ; }",
+            "package A { alias x p; part p; }",
+            "part def A { satisfy r by ; requirement r; }",
+            "part def A { flow of from a to b; }",
+            "part def A { binding of = q; }",
+            "state def A { state s; transition first s if then s; }",
+            "view def V { render ; }",
+            "variation part def V { variant ; }",
+            "action def A { attribute n; assign n; }",
+            "part def A { part p; dependency p; }",
+            "part def A { part p; dependency D from p { } }",
+            "action def A { attribute n; action a while n; }",
+            "action def A { attribute n; for i in n; }",
+            "occurrence def A { event #M; }",
+            "action def A { accept :Integer via if true; }",
+            "part def A { perform ; }",
+            "part def A { exhibit ; }",
+            "action def A { accept ; }",
+            "action def A { first ; }",
+            "action def A { loop { } until ; }",
+            "state def A { state s; transition first s accept then s; }",
+            "part def A { part p; dependency from p to ; }",
+            "part def A { part p; part q; dependency p to q, ; }",
+            "package Q [1] { }",
+            "action def A { action a; first a then ; }",
+            "action def A { send 1 via ; }",
+            "action def A { send 1 to ; }",
+            "part def A { part p; connect p to ; }",
+            "part def A { part q; bind = q; }",
+            "action def A { attribute n; assign := 1; }",
+            "action def A { attribute n; for #M part def P { } }",
+        ] {
+            assert_ne!(parse(unfinished).errors(), &[], "for {unfinished}");
+        }
     }
 }

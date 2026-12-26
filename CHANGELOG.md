@@ -10,6 +10,31 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A statement says all the grammar asks of it
+
+`sysmlv2-syntax`
+
+`connect p to ;`, `accept ;`, `loop { } until ;`, `perform ;`, `satisfy by
+p;`, `while n;`, `assign n;`, `dependency p;`, `connect (p, );`,
+`attribute x [ ];` and
+`dependency p to q, ;` were read without an error, as statements that say
+less than was written. Each lacks what its production asks for, and is
+told of now at the word that has not gone on: "what `to` introduces is
+missing", "expected `{`: a loop goes on to the body it repeats". What the
+grammar leaves out by right is read as before: `send ;`, `terminate ;`,
+`do then`, `alias for p;`, `for in n { }`, `require #goal;`, `(1, )`.
+
+A package, an import and an alias are a name and a body: `package P [1] {
+}` was read, and the count was nowhere in the model. And what a
+declaration goes on to is a usage: `for #M part def P { }` took the
+definition for the body of the loop, and building it panicked.
+
+An expression may be a body or a choice, `BaseExpression = ... |
+BodyExpression`, after every word that introduces one: `while { n > 1 } {
+}`, `accept when { ready };`, `send 1 via { p };`, `for i in { xs } { }`
+and `accept after if c ? 1 else 2;`. The body was taken for that of the
+statement.
+
 ### What a model states is read off the model
 
 `sysmlv2-interchange`
