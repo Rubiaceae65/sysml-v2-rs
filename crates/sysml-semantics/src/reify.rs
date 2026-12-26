@@ -504,7 +504,12 @@ impl Workspace {
                     self.stands_at.insert(end, at);
                 }
                 Reached::Written(at, segments, steps, cross) => {
-                    let end = self.reify_end(holder, &segments, &steps, cross);
+                    // Looked up where the statement stands, as it was for
+                    // what it relates. The succession of a transition is in
+                    // the transition, an action, which has a `done` of its
+                    // own: `then done` named that one here.
+                    let chain = self.steps_of(id, &segments, &steps);
+                    let end = self.end_reaching(holder, chain, cross);
                     self.stands_at.insert(end, at);
                 }
                 // the end the statement leaves unwritten comes first
@@ -963,22 +968,6 @@ impl Workspace {
                 && !self.model.kind(member).is_a(ElementKind::SuccessionAsUsage)
                 && self.source.get(&member) == Some(node)
         })
-    }
-    /// Reify one connector end as a `Feature` whose `chainingFeature` holds
-    /// what each segment of the operand resolved to.
-    ///
-    /// The final target alone cannot say which part an end belongs to --
-    /// `w1.hub` and `w2.hub` resolve to the same port of the same type --
-    /// so the chain is what an interconnection view needs.
-    fn reify_end(
-        &mut self,
-        connector: ElementId,
-        segments: &[String],
-        steps: &[usize],
-        cross: Option<ElementId>,
-    ) -> ElementId {
-        let chain = self.steps_of(connector, segments, steps);
-        self.end_reaching(connector, chain, cross)
     }
     /// What each step of a name written in `from` reaches.
     fn steps_of(

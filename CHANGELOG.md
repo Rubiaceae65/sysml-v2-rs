@@ -88,6 +88,10 @@ that the second parameter subsets the payload, nobody writes: both are marked `i
 
 ### What an expression names, with the library loaded
 
+- `then done;` in a state machine leads to one `done`. A transition's
+  succession related the one of the state machine, and its end referred to
+  the one the transition inherits as an action: the end's name was looked up
+  a second time, inside the transition.
 - `that` and `self` in an argument, or in the value of a feature, are the library's features and not the parameter or the feature the
   name is written in.
 
