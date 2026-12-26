@@ -11,7 +11,7 @@
 //! two told apart only by whether the first argument was a `SyntaxNode`.
 
 use sysml_model::ElementKind;
-use sysml_syntax::{is_name_chain, SyntaxKind, SyntaxNode, TextRange};
+use sysml_syntax::{is_name_chain, NodeOrToken, SyntaxKind, SyntaxNode, TextRange};
 
 /// The `TYPING`/`SUBSETTING`/`REDEFINITION`/`REFERENCES` parts of a
 /// definition or usage node, with the name segments and range of each target.
@@ -333,19 +333,21 @@ pub(crate) fn asked_expressions(node: &SyntaxNode) -> Vec<SyntaxNode> {
     let mut looping = false;
     let mut asked = Vec::new();
     for part in node.children_with_tokens() {
-        if let Some(token) = part.as_token() {
-            match token.kind() {
-                kind if kind.is_trivia() => {}
-                FOR_KW => looping = true,
-                IN_KW => asking = looping,
-                IF_KW | WHILE_KW | UNTIL_KW | WHEN_KW | AT_KW | AFTER_KW | SEND_KW => {
-                    asking = true;
+        let child = match part {
+            NodeOrToken::Node(child) => child,
+            NodeOrToken::Token(token) => {
+                match token.kind() {
+                    kind if kind.is_trivia() => {}
+                    FOR_KW => looping = true,
+                    IN_KW => asking = looping,
+                    IF_KW | WHILE_KW | UNTIL_KW | WHEN_KW | AT_KW | AFTER_KW | SEND_KW => {
+                        asking = true;
+                    }
+                    _ => asking = false,
                 }
-                _ => asking = false,
+                continue;
             }
-            continue;
-        }
-        let child = part.into_node().expect("checked for a token above");
+        };
         // a transition's `if g` is one node, guard and keyword both
         if (asking || child.kind() == COND_EXPR) && child.kind().is_expression() {
             asked.push(child);
@@ -844,16 +846,15 @@ pub(crate) fn operand_after_in(
         .children_with_tokens()
         .filter(|part| window.contains_range(part.text_range()))
     {
-        match element.as_token() {
-            Some(token) if token.kind().is_trivia() => {}
-            Some(token) => {
+        match element {
+            NodeOrToken::Token(token) if token.kind().is_trivia() => {}
+            NodeOrToken::Token(token) => {
                 if seen {
                     return None;
                 }
                 seen = token.kind() == keyword;
             }
-            None => {
-                let child = element.into_node().expect("checked for a token above");
+            NodeOrToken::Node(child) => {
                 if seen {
                     return matches!(child.kind(), SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR)
                         .then_some(child);
@@ -1024,21 +1025,20 @@ pub(crate) fn end_operands(node: &SyntaxNode, of: ElementKind) -> Vec<SyntaxNode
     let mut out = Vec::new();
     let mut after_keyword = false;
     for element in node.children_with_tokens() {
-        match element.as_token() {
-            Some(token) if token.kind().is_trivia() => {}
+        match element {
+            NodeOrToken::Token(token) if token.kind().is_trivia() => {}
             // only a reference written directly after one of those keywords
             // is an end. Any other keyword in between starts a declaration --
             // `then accept sig after ...`, `flow of Fuel ...` -- whose name
             // is not something to resolve.
-            Some(token) => {
+            NodeOrToken::Token(token) => {
                 if leading_source && matches!(token.kind(), SyntaxKind::THEN_KW | SyntaxKind::TO_KW)
                 {
                     out.extend(front.take());
                 }
                 after_keyword = introduces_end.contains(&token.kind());
             }
-            None => {
-                let child = element.into_node().expect("element is a node");
+            NodeOrToken::Node(child) => {
                 // `connect [1] myCart to [1] products` and `first [1]
                 // paint then [1] dry` count the end before naming it,
                 // and the count is not what the keyword introduced

@@ -361,11 +361,11 @@ impl Workspace {
         segments: &[String],
         exclude: Option<ElementId>,
     ) -> Option<ElementId> {
-        let (mut current, rest) = if segments[0].is_empty() {
-            (self.root, &segments[1..])
-        } else {
-            let first = self.resolve_first_segment(elem, &segments[0], exclude);
-            (first?, &segments[1..])
+        // a name without a segment names nothing
+        let (first, rest) = segments.split_first()?;
+        let mut current = match first.is_empty() {
+            true => self.root,
+            false => self.resolve_first_segment(elem, first, exclude)?,
         };
         // Kept per segment, and only handed over once the whole name has
         // resolved: a walk that gives up halfway named nothing, and one

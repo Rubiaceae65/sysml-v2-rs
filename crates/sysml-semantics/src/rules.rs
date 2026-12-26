@@ -832,7 +832,7 @@ impl Workspace {
         let mut checked = Checked::default();
         for (rule, expr, refused) in parsed {
             let Some(expr) = expr else {
-                let why = (*refused).expect("refused, or it parsed");
+                let why = refused.unwrap_or("it is not read");
                 checked.unevaluated.push((rule.name, why.to_string()));
                 continue;
             };
@@ -1641,11 +1641,11 @@ impl Scope<'_> {
             "kind" => {
                 let model = self.ws.model();
                 match sysml_model::membership_kind(model, member) {
-                    ElementKind::TransitionFeatureMembership => Val::Str(
+                    // one of the three, because the transition holds it
+                    ElementKind::TransitionFeatureMembership => {
                         sysml_model::transition_role(model, member)
-                            .expect("it is one of the three because the transition holds it")
-                            .to_string(),
-                    ),
+                            .map_or(Val::Null, |role| Val::Str(role.to_string()))
+                    }
                     kind if kind.is_a(ElementKind::RequirementConstraintMembership) => {
                         match model.member_role(member) {
                             Some(Role::Assume) => Val::Str("assumption".to_string()),
@@ -2083,6 +2083,10 @@ impl Scope<'_> {
         let held = model.maybe(elem, name).or_else(|| {
             redefining(model.kind(elem), name).and_then(|under| model.maybe(elem, under))
         });
+        let defaults_to = |name: &str| {
+            let meta = model.kind(elem).feature(name)?;
+            meta.default
+        };
         match held {
             Some(Value::Bool(it)) => Val::Bool(*it),
             Some(Value::String(it)) => Val::Str(it.clone()),
@@ -2100,18 +2104,9 @@ impl Scope<'_> {
             // saying what the specification declares the default to be,
             // and the metamodel states that beside the property.
             None if (sysml_model::BUILT_FLAGS.contains(&name) || WRITTEN_FLAGS.contains(&name))
-                && model
-                    .kind(elem)
-                    .feature(name)
-                    .is_some_and(|meta| meta.default.is_some()) =>
+                && defaults_to(name).is_some() =>
             {
-                Val::Bool(
-                    model
-                        .kind(elem)
-                        .feature(name)
-                        .and_then(|meta| meta.default)
-                        .expect("the arm this matched"),
-                )
+                defaults_to(name).map_or(Val::Null, Val::Bool)
             }
             // `direction` is the one property of a feature the builder
             // reads off every declaration that can carry one, and the
@@ -2602,12 +2597,11 @@ impl Scope<'_> {
             // the body and writes its strings in double quotes, which
             // OCL spells with single ones, so it cannot be read as it
             // stands.
-            "instantiatedType" if self.written_operator(target).is_some() => {
-                let operator = self.written_operator(target).expect("checked by the guard");
-                crate::invoked_function(&operator)
-                    .and_then(|named| self.global(named))
-                    .map_or(Val::Null, Val::Elem)
-            }
+            "instantiatedType" if self.written_operator(target).is_some() => self
+                .written_operator(target)
+                .and_then(|operator| crate::invoked_function(&operator))
+                .and_then(|named| self.global(named))
+                .map_or(Val::Null, Val::Elem),
             // What a type specializes. The specification writes `Feature::supertypes`
             // in terms of `Type::supertypes` through an `oclAsType`, which an
             // operation looked up by the metaclass of its target cannot tell apart

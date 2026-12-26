@@ -95,25 +95,29 @@ impl Workspace {
                 // and a name is a reference whether or not it resolves:
                 // `new Nope()` was a model that resolved
                 (None, None) => {
-                    let (segments, range, counted) = match invoked_through_arrow(&node) {
+                    // the name in front of the arguments, where it is not
+                    // counted with the names of the expression
+                    let (segments, range, uncounted) = match invoked_through_arrow(&node) {
                         // what `xs->f()` invokes is looked up with the
                         // names of the expression it is written in
-                        Some(named) => (vec![named], node.text_range(), true),
+                        Some(named) => (vec![named], node.text_range(), None),
                         None => {
                             // `F(x)` writes `F` where the names of the
                             // expression are looked up already
                             let callee = invoked_by_name(&node);
                             let mut chains = Vec::new();
                             name_chains(&node, &mut chains);
-                            let counted = callee.as_ref().is_none_or(|it| chains.contains(it));
                             let segments =
                                 callee.as_ref().map(operand_segments).unwrap_or_default();
-                            let range = callee.map_or(node.text_range(), |it| it.text_range());
-                            (segments, range, counted)
+                            let range = callee
+                                .as_ref()
+                                .map_or(node.text_range(), |it| it.text_range());
+                            let uncounted = callee.filter(|it| !chains.contains(it));
+                            (segments, range, uncounted)
                         }
                     };
                     let found = self.resolve_operand(elem, &segments);
-                    if !segments.is_empty() && !counted {
+                    if let Some(callee) = uncounted.filter(|_| !segments.is_empty()) {
                         let file = self.file_of(elem);
                         match found {
                             // recorded as well as counted: a rename that
@@ -123,8 +127,6 @@ impl Workspace {
                                 stats.resolved += 1;
                                 // only a name written in front of the
                                 // arguments is counted here
-                                let callee = invoked_by_name(&node)
-                                    .expect("what is not counted names its callee");
                                 let at = operand_ranges(&callee);
                                 let name_range = last_name_range(&callee);
                                 self.record(elem, file, range, name_range, &at, target);
@@ -375,11 +377,13 @@ impl Workspace {
         node: &SyntaxNode,
         stats: &mut ResolveStats,
     ) -> Option<()> {
-        let owner = self
-            .model
-            .owner(membership)
-            .expect("the builder puts the membership on the expression it chains from");
         let mut segments = operand_segments(node);
+        let Some(owner) = self.model.owner(membership) else {
+            // a membership nothing chains from: what it names is not found
+            let file = self.file_of(membership);
+            self.record_miss(file, node.text_range(), &segments, stats);
+            return None;
+        };
         let name = segments.pop()?;
         let held: Vec<ElementId> = self
             .takes(owner)
@@ -559,9 +563,12 @@ impl Workspace {
     /// handed counts those beside them -- which the standard removes as
     /// redefined and this model does not.
     fn comes_to_what_it_invokes(&mut self, invocation: ElementId, function: ElementId) {
-        let mine = self.hands_back(invocation).expect(
-            "the builder gives every invocation the parameter it hands its value back through",
-        );
+        // The builder gives every invocation this parameter. One without it
+        // is refused by `validateExpressionResultParameterMembership`, the
+        // standard's own word for it, and comes to nothing here.
+        let Some(mine) = self.hands_back(invocation) else {
+            return;
+        };
         // `checkInvocationExpressionBehaviorResultSpecialization` --
         // where what is invoked is no function, what the invocation
         // comes to is the thing itself: `new A(...)` comes to an `A`,
@@ -736,8 +743,12 @@ impl Workspace {
                 .and_then(|first| self.body_parameter(file, &chain, expr, first))
                 .unwrap_or(owner);
             let at = operand_ranges(&chain);
-            let name_range = *at.last().expect("a name chain spells a name");
             let range = chain.text_range();
+            let Some(&name_range) = at.last() else {
+                // a chain without a name in it: the name is missing
+                self.record_miss(file, range, &segments, stats);
+                continue;
+            };
             match self.resolve_operand(from, &segments) {
                 Some(target) => {
                     stats.resolved += 1;

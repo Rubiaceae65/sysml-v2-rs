@@ -10,6 +10,18 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A text with something missing is read to its end
+
+`sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
+
+`x meta ::T` and `x as ;` ended the program: a cast took the parameter it
+comes to with the type it names, and one without a type had none. Every
+expression has it now. And no place in the builder, the resolver or the
+constraints relies any more on a tree being complete: what is missing is
+handled where it is read, and the reference beside it stays unresolved.
+
+`NodeOrToken` is exported by `sysmlv2-syntax`.
+
 ### A statement says all the grammar asks of it
 
 `sysmlv2-syntax`

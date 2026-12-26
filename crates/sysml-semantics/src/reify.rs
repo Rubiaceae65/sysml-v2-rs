@@ -822,7 +822,11 @@ impl Workspace {
         let mut resolve = |ws: &mut Self, operand: SyntaxNode| {
             let segments = operand_segments(&operand);
             let at = operand_ranges(&operand);
-            let name_range = *at.last().expect("an operand spells a name");
+            let Some(&name_range) = at.last() else {
+                // an operand without a name in it: the name is missing
+                ws.record_miss(file, operand.text_range(), &segments, stats);
+                return None;
+            };
             match ws.resolve_operand(id, &segments) {
                 Some(target) => {
                     stats.resolved += 1;
@@ -932,13 +936,17 @@ impl Workspace {
     /// once the name is looked up, and without it `[n]` says nothing about
     /// what kind of thing `n` counts.
     fn results_in_what_it_names(&mut self, reference: ElementId, referent: ElementId) {
-        let result = self
+        // The builder gives every reference this parameter; one without it is
+        // refused by `validateFeatureReferenceExpressionResult`.
+        let Some(result) = self
             .model
             .owned(reference)
             .iter()
             .copied()
             .find(|&child| self.model.member_role(child) == Some(sysml_model::Role::Return))
-            .expect("the builder gives every feature reference the result it comes to");
+        else {
+            return;
+        };
         self.reified(
             result,
             ElementKind::Subsetting,
@@ -1101,16 +1109,16 @@ impl Workspace {
         if let Some(cross) = cross.filter(|&it| self.model.owner(it) != Some(end)) {
             self.model.add_owned(end, cross);
         }
-        let chain = match flowing {
-            // an end is reified only for an operand that resolved, so
-            // there is always a last step to be the thing that flows
-            true => {
-                let (&flows, path) = chain.split_last().expect("an end names something");
+        let chain = match chain.split_last() {
+            // the last step is the thing that flows
+            Some((&flows, path)) if flowing => {
                 let path = path.to_vec();
                 self.flowing_feature(end, flows);
                 path
             }
-            false => chain,
+            // an end is reified only for an operand that resolved, so what
+            // is left names something: of no flow all of it is the path
+            _ => chain,
         };
         match chain.as_slice() {
             // One name is not a chain: the standard gives a feature

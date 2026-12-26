@@ -6,7 +6,7 @@
 //! reified with resolved targets by `sysml-semantics`; expression trees are
 //! not represented as elements.
 
-use sysml_syntax::{unquote, Parse, SyntaxKind, SyntaxNode, TextRange};
+use sysml_syntax::{unquote, NodeOrToken, Parse, SyntaxKind, SyntaxNode, TextRange};
 
 use crate::{ElementId, ElementKind, Model, Role, Value, Vis};
 
@@ -874,14 +874,16 @@ fn reify_range(
     // as exactly one, and so would `[-1]`. A bound with no shape here is
     // kept as the text it was written as, which every consumer already
     // treats as a bound it does not know.
-    let mut segments: Vec<Vec<sysml_syntax::SyntaxElement>> = vec![Vec::new()];
+    let mut segments: Vec<Vec<sysml_syntax::SyntaxElement>> = Vec::new();
+    let mut segment = Vec::new();
     for part in written {
         match part.kind() {
             L_BRACKET | R_BRACKET | WHITESPACE | LINE_NOTE | BLOCK_NOTE => {}
-            DOT_DOT => segments.push(Vec::new()),
-            _ => segments.last_mut().expect("there is always one").push(part),
+            DOT_DOT => segments.push(std::mem::take(&mut segment)),
+            _ => segment.push(part),
         }
     }
+    segments.push(segment);
     let bounds: Vec<ElementId> = if segments.iter().all(Vec::is_empty) {
         Vec::new() // `[]`, which says nothing
     } else {
@@ -1285,6 +1287,11 @@ fn value_expression(
                     }
                     _ => Vec::new(),
                 };
+                // What a cast comes to is typed by the type it names. One
+                // whose type is not there -- `x as ;`, `x meta ::T` --
+                // comes to something as well: the parameter is what an
+                // expression is read through, whatever else is missing.
+                let mut comes_to = false;
                 for (at, (named, operand)) in operands.into_iter().enumerate() {
                     // `P meta T` and `P @@ T` ask about the element `P` is
                     // and not about what a feature `P` has: the grammar has
@@ -1318,7 +1325,10 @@ fn value_expression(
                         // and what a cast comes to (KerML 8.2.5.8.1)
                         false => {
                             let reference = match casts(written) {
-                                true => results_in(model, expression),
+                                true => {
+                                    comes_to = true;
+                                    results_in(model, expression)
+                                }
                                 false => {
                                     let asked = model.create(ElementKind::Feature);
                                     model.add_owned(expression, asked);
@@ -1353,7 +1363,7 @@ fn value_expression(
                     built.source.push((chains_to, written.clone()));
                     built.expressions.push(chains_to);
                 }
-                if !casts(written) {
+                if !comes_to {
                     results_in(model, expression);
                 }
             }
@@ -2142,11 +2152,10 @@ fn node_after_in(node: &SyntaxNode, keyword: SyntaxKind, window: TextRange) -> O
         .children_with_tokens()
         .filter(|part| window.contains_range(part.text_range()))
     {
-        match element.as_token() {
-            Some(token) if token.kind().is_trivia() => {}
-            Some(token) => after = token.kind() == keyword,
-            None => {
-                let child = element.into_node().expect("checked for a token above");
+        match element {
+            NodeOrToken::Token(token) if token.kind().is_trivia() => {}
+            NodeOrToken::Token(token) => after = token.kind() == keyword,
+            NodeOrToken::Node(child) => {
                 if after {
                     return Some(child);
                 }
@@ -3293,9 +3302,11 @@ fn structured_node(kind: ElementKind) -> bool {
 /// `ActionBodyParameter : ActionUsage = ( 'action' UsageDeclaration? )?
 /// '{' ActionBodyItem* '}'` -- the braces are what make it a body, so a
 /// declaration ending in `;` is a step of the flow whatever it is
-/// written after.
+/// written after. A definition is none either: `for #M part def P { }` has
+/// one where the grammar has the variable of the loop.
 fn handed_body(kind: ElementKind, child: &SyntaxNode) -> bool {
     structured_node(kind)
+        && child.kind() == SyntaxKind::USAGE
         && child
             .children()
             .any(|it| it.kind() == SyntaxKind::BODY && has_token(&it, SyntaxKind::L_BRACE))

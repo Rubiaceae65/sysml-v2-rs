@@ -33,7 +33,7 @@ pub use kind::{
 };
 pub use lexer::{lex, lex_dialect, Token};
 pub use parser::{parse, parse_dialect, Parse};
-pub use rowan::{TextRange, TextSize, TokenAtOffset};
+pub use rowan::{NodeOrToken, TextRange, TextSize, TokenAtOffset};
 
 /// The two textual notations sharing this syntax tree. Keywords of one
 /// dialect are ordinary identifiers in the other (`frame` is a name in
