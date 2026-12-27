@@ -507,6 +507,10 @@ impl Workspace {
             || !relationship_parts(node).is_empty()
             // `binding a = b;` writes its second end where a value goes
             || binds_an_end(node)
+            // what `assign a := b;` writes there is the value of the second
+            // thing it is handed (`NodeParameterMember`, SysML 8.2.2.17.5),
+            // and the action is no kind of `b`
+            || self.model.kind(elem) == ElementKind::AssignmentActionUsage
         {
             return None;
         }

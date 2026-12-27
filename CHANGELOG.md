@@ -78,6 +78,10 @@ and what the model has was held to it. What differed:
   a call (KerML 8.2.4.1, 8.2.5.8.2).
 - **Names.** An alias has its name as `memberName`, and `Model::name`
   answers it; the conjugate of a port definition declares none.
+- **Assignments.** `assign t.a := b;` is no kind of `b`: a name in it was
+  looked up among the features of what is assigned before what stands around
+  it, so `t` was a feature `t` of the type of `b` where that has one (SysML
+  8.2.2.17.5).
 - **Order.** What an element owns stands in the order of its production,
   what nobody writes included.
 
