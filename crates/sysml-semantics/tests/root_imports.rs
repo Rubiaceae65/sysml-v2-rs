@@ -6,7 +6,7 @@ use sysml_semantics::Workspace;
 fn unresolved(files: &[(&str, &str)]) -> usize {
     let mut ws = Workspace::new();
     for (name, text) in files {
-        ws.add_file(*name, *text);
+        ws.add_file(*name, text);
     }
     ws.resolve_all();
     ws.unresolved().len()
