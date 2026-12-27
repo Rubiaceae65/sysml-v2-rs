@@ -643,6 +643,15 @@ impl Workspace {
             }
         };
         for &import in imports.iter() {
+            // "If an import is owned by a root namespace, then the
+            // memberships imported by it are visible to and within all the
+            // top-level elements of the root namespace", and none of them
+            // "become globally visible outside of" it (KerML 7.2.5.4). Each
+            // file is a root namespace of its own, and all of them stand
+            // under one element here
+            if ns == self.root && !self.is_of_the_file_asking(import) {
+                continue;
+            }
             let shown = match reach.access {
                 Access::Internal => true,
                 Access::Inherited => self.visibility(import) != Vis::Private,
@@ -864,6 +873,11 @@ impl Workspace {
         });
         self.visibilities.insert(elem, vis);
         vis
+    }
+    /// Whether an import at the top of a file is one of the file a name is
+    /// looked up for.
+    fn is_of_the_file_asking(&self, import: ElementId) -> bool {
+        self.origin == self.root || self.file_of(self.origin) == self.file_of(import)
     }
     pub(crate) fn visible(&mut self, elem: ElementId, access: Access) -> bool {
         match access {

@@ -10,6 +10,17 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### An import at the top of a file is of that file
+
+`sysmlv2-semantics`
+
+Each file is a root namespace, and what a root namespace imports is
+"visible to and within all the top-level elements" of it and of no other
+(KerML 7.2.5.4). The files of a workspace stand under one element, and an
+`import` at the top of one let every other see what it brought in. A file
+that relied on it is told that the name is unresolved now: it writes the
+`import` itself.
+
 ### What nests in the model counts as nesting
 
 `sysmlv2-syntax`, `sysmlv2-semantics`
