@@ -140,6 +140,9 @@ enum Licence {
     Next,
     /// Anywhere in the tail.
     Throughout,
+    /// The same, behind an `end` that names no kind yet: what is written up
+    /// to the word that does is its cross feature.
+    Crossing,
 }
 
 /// The words a statement goes on with that introduce something, so that it
@@ -952,8 +955,9 @@ impl Parser<'_> {
         };
         if led == FOR_KW {
             // `for i in xs` and `for n : T in xs` declare the loop
-            // variable: `ForVariableDeclarationMember = UsageDeclaration`
-            if self.at_name() && matches!(self.nth(1), IN_KW | COLON | TYPED_KW) {
+            // variable: `ForVariableDeclarationMember = UsageDeclaration`,
+            // and so does `for n references p [3] in xs`
+            if self.at_name() {
                 self.opt_name();
                 self.named = true;
             }
@@ -1281,7 +1285,10 @@ impl Parser<'_> {
         };
         if self.pos == before
             && !is_metadata
-            && (kind_kw.is_def_kind_kw() || node == DEFINITION)
+            && (kind_kw.is_def_kind_kw()
+                || node == DEFINITION
+                // `end true [1] part x;`: the name of a cross feature
+                || ended && matches!(self.current(), TRUE_KW | FALSE_KW | NULL_KW))
             && !connects
             && self.at_expr_start()
             && !self.at(L_PAREN)
@@ -1334,7 +1341,11 @@ impl Parser<'_> {
         } else if ended {
             // `end x [1..*] feature y : T;` goes on to declare the end's
             // feature, which is what lets a kind keyword follow
-            self.element_tail_licensed(EOF, Licence::Throughout);
+            let licence = match kinded {
+                true => Licence::Throughout,
+                false => Licence::Crossing,
+            };
+            self.element_tail_licensed(EOF, licence);
         } else if prefixed && !kinded {
             // `in event occurrence e;`, `variation perform action a;`:
             // the modifiers lead a declaration their kind keyword comes
@@ -1426,7 +1437,12 @@ impl Parser<'_> {
                         | FRAME_KW
                 )
         };
-        let mut throughout = licence == Licence::Throughout;
+        let mut throughout = matches!(licence, Licence::Throughout | Licence::Crossing);
+        // `end x [1] nonunique part :> p;`, `end [1] part :> p;`: what stands
+        // before the word that says the kind is the cross feature, and the
+        // end behind it need not have a name (`EndUsagePrefix = 'end' (
+        // OwnedCrossFeatureMember )?`)
+        let crosses = licence == Licence::Crossing;
         let mut licensed = licence != Licence::No || opens(led);
         // Whether what was read last ends an operand -- a name, a type, a
         // value, a multiplicity -- that another may not follow until some
@@ -1456,6 +1472,7 @@ impl Parser<'_> {
         let mut stands_for_a_name = false;
         let mut sends = led == SEND_KW;
         let mut loops = led == FOR_KW;
+        let mut decides = led == IF_KW;
         loop {
             let here = self.current();
             // no keyword of a statement is written twice in a row, and
@@ -1552,6 +1569,7 @@ impl Parser<'_> {
             let range = std::mem::replace(&mut previous_range, self.current_range());
             sends |= here == SEND_KW;
             loops |= here == FOR_KW;
+            decides |= here == IF_KW;
             // `send 1 to { p };`, `for i in { xs } { }`, and `to` is an
             // expression in a `send` alone
             let asks = !was_operand
@@ -1614,7 +1632,9 @@ impl Parser<'_> {
                     // `if c { ... } else { ... }` carries on past its
                     // first body; nothing else in the language does --
                     // and a body handed to an `if` leaves its `else` to it
-                    if self.at(ELSE_KW) && !handed {
+                    // -- as `then action terminate { } else b;` leaves it to
+                    // the next (`ActionTargetSuccessionMember`)
+                    if self.at(ELSE_KW) && !handed && decides {
                         if self.else_if() {
                             return;
                         }
@@ -1679,6 +1699,12 @@ impl Parser<'_> {
                     let before = self.pos;
                     self.opt_accepted_type();
                     operand = self.pos != before;
+                }
+                // `for i in all P { }`: `ExtentExpression`, and not the `all`
+                // of a declaration
+                ALL_KW if asks => {
+                    self.expression();
+                    operand = true;
                 }
                 OF_KW | FROM_KW | TO_KW | VIA_KW | THEN_KW | ELSE_KW | FIRST_KW | AT_KW
                 | AFTER_KW | WHEN_KW | UNTIL_KW | WHILE_KW | DO_KW | BY_KW | ALL_KW
@@ -1776,6 +1802,7 @@ impl Parser<'_> {
                 k if may_declare
                     && k.is_def_kind_kw()
                     && (self.nth_is_name(1)
+                        || crosses
                         || (after_flow && self.nth(1) == L_BRACE)
                         || (after_do
                             && matches!(self.nth(1), L_BRACE | COLON)

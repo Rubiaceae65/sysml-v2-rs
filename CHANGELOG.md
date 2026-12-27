@@ -10,6 +10,18 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### An `end` goes on to its declaration at the word that says the kind
+
+`sysmlv2-syntax`
+
+`end [1] part :> p;` was one declaration, and the count was the part's. What
+stands between the `end` and the word that says the kind is the cross
+feature (`EndUsagePrefix = 'end' OwnedCrossFeatureMember?`, SysML 8.2.2.6.2),
+whether or not the end behind it has a name. The variable of a `for` is a
+declared name whatever follows it (`for n references p [3] in xs`), also
+after `action a`; `for` and `while` take `all T` for what they ask; and an
+`else` behind the braces of a statement that asks nothing begins the next.
+
 ### An import at the top of a file is of that file
 
 `sysmlv2-semantics`
