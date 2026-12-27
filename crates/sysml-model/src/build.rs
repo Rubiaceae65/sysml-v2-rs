@@ -2515,6 +2515,16 @@ fn keep_condition(
     hand(model, condition);
 }
 
+/// The tokens of a text that say something: all but white space and notes.
+fn significant(text: &str) -> Vec<&str> {
+    let (tokens, _) = sysml_syntax::lex(text);
+    tokens
+        .into_iter()
+        .filter(|token| !token.kind.is_trivia())
+        .filter_map(|token| text.get(token.range))
+        .collect()
+}
+
 /// The expression something is written with, under what owns it, or an
 /// expression of nothing but its text where none could be read.
 fn expression_of(
@@ -2525,8 +2535,9 @@ fn expression_of(
     built: &mut Built,
 ) -> ElementId {
     // `if x , y { ... }` is no condition: the parser says so, and what it
-    // pieced together is not the first piece
-    let whole = written.filter(|it| it.text().to_string().trim() == text);
+    // pieced together is not the first piece. White space and notes are
+    // none of what is written (KerML 8.2.1): `if /* a note */ x` asks `x`
+    let whole = written.filter(|it| significant(&it.text().to_string()) == significant(text));
     if let Some(written) = whole {
         return value_expression(model, owner, &written, built);
     }
@@ -5107,6 +5118,29 @@ mod tests {
             crate::expression_text(&model, guard).as_deref(),
             Some("1 == 1")
         );
+    }
+
+    /// What is asked is the same whatever white space and notes stand around
+    /// it, of a transition, a branch and a loop alike.
+    #[test]
+    fn a_note_beside_a_condition_takes_nothing_from_it() {
+        let kinds = |space: &str| -> Vec<ElementKind> {
+            let text = format!(
+                "action def A {{ action b; if{space}1 == 1{space}then b; \
+                 if{space}1 == 1{space}{{ action c; }} while{space}1 == 1{space}{{ action d; }} }}\n\
+                 state def S {{ state a; state b; transition first a if{space}1 == 1{space}then b; }}\n"
+            );
+            let (model, _) = build_model(&sysml_syntax::parse(&text));
+            model.ids().map(|id| model.kind(id)).collect()
+        };
+        let plain = kinds(" ");
+        let asked = plain
+            .iter()
+            .filter(|kind| **kind == ElementKind::OperatorExpression);
+        assert_eq!(asked.count(), 4);
+        for space in ["\n\n", " // a note\n", " //* a note\n of two lines */ "] {
+            assert_eq!(kinds(space), plain, "{space:?}");
+        }
     }
 
     /// `in event occurrence x;` parses as an anonymous wrapper around the
