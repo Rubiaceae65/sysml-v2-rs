@@ -398,7 +398,20 @@ const UNCLOSED: [(&str, &str, &str); 5] = [
 /// type specializes is the `general` end, and that is all there is to
 /// mend: `enum def F :> E;`, one enumeration extending another, went
 /// unreported.
-const MISREAD: [(&str, &str, &str); 2] = [
+///
+/// "Each input parameter of an InvocationExpression must redefine exactly
+/// one input parameter of the instantiatedType", and `ExtentExpression :
+/// OperatorExpression = operator = 'all' ownedRelationship +=
+/// TypeReferenceMember`, a `ParameterMembership`, gives `all T` an input
+/// where `BaseFunctions::'all'` has none (KerML 8.2.5.8.1 and 9.4.2). No
+/// `all` could hold of it, so it is not asked of one.
+const MISREAD: [(&str, &str, &str); 3] = [
+    (
+        "validateInvocationExpressionParameterRedefinition",
+        "in\ninput->forAll(",
+        "in\n(not oclIsKindOf(OperatorExpression) or \
+         oclAsType(OperatorExpression).operator <> 'all') implies input->forAll(",
+    ),
     (
         "validateDefinitionVariationSpecialization",
         "ownedSpecialization.specific",
@@ -992,14 +1005,9 @@ impl Workspace {
                 owned
             };
             let mut names: Vec<String> = Vec::new();
-            for name in [
-                model.name(owned),
-                model
-                    .get(owned, "declaredShortName")
-                    .and_then(sysml_model::Value::as_str),
-            ]
-            .into_iter()
-            .flatten()
+            for name in [model.name(owned), model.own_short_name(owned)]
+                .into_iter()
+                .flatten()
             {
                 if !names.iter().any(|it| it == name) {
                     names.push(name.to_string());
@@ -1167,12 +1175,7 @@ impl Workspace {
             } else {
                 owned
             };
-            let names = [
-                model.name(owned),
-                model
-                    .get(owned, "declaredShortName")
-                    .and_then(sysml_model::Value::as_str),
-            ];
+            let names = [model.name(owned), model.own_short_name(owned)];
             let mut seen_here: Vec<&str> = Vec::new();
             for name in names.into_iter().flatten() {
                 // `part def <A> A;` is one membership answering to one
@@ -1925,11 +1928,23 @@ impl Scope<'_> {
         {
             return model.owner(elem).map_or(Val::Null, Val::Elem);
         }
-        // The other side of that: an annotation this model builds is
-        // owned by the annotating element -- the comment, the metadata
-        // usage -- and never by what it annotates.
-        if name == "owningAnnotatedElement" && model.kind(elem).is_a(ElementKind::Annotation) {
-            return Val::Null;
+        // `comment about A` owns its annotation, and what a relationship
+        // says in its body or its prefix is owned by an annotation the
+        // relationship owns. `validateAnnotationAnnotatedElementOwnership`:
+        // "an Annotation owns its annotatingElement if and only if it is
+        // owned by its annotatedElement".
+        if model.kind(elem).is_a(ElementKind::Annotation)
+            && matches!(name, "owningAnnotatedElement" | "ownedAnnotatingElement")
+        {
+            let owned = model.owned(elem).iter().copied();
+            let annotating = owned
+                .into_iter()
+                .find(|&it| model.kind(it).is_a(ElementKind::AnnotatingElement));
+            let found = match name {
+                "ownedAnnotatingElement" => annotating,
+                _ => annotating.and_then(|_| model.owner(elem)),
+            };
+            return found.map_or(Val::Null, Val::Elem);
         }
         // The one derived property of a Type the metamodel states in
         // prose alone: it "indicates whether this Type has an
@@ -3011,9 +3026,6 @@ fn owned_kind(name: &str) -> Option<ElementKind> {
         "redefinition" => ElementKind::Redefinition,
         "ownedFeatureMembership" => ElementKind::FeatureMembership,
         "ownedImport" => ElementKind::Import,
-        // an annotation owns no annotating element in this model: what
-        // annotates owns the annotation, never the other way about
-        "ownedAnnotatingElement" => ElementKind::AnnotatingElement,
         // `port def P` owns its conjugate, and the conjugate owns the
         // conjugation that says what it is the conjugate of
         "ownedPortConjugator" => ElementKind::PortConjugation,
@@ -3042,11 +3054,8 @@ fn owning_kind(name: &str) -> Option<ElementKind> {
         // `comment about A` reifies the annotation under the comment,
         // so the annotating element is the one that owns it
         "owningAnnotatingElement" => ElementKind::AnnotatingElement,
-        // The other side of that: an annotating element is owned by an
-        // annotation only where the abstract syntax nests it inside
-        // one, and this model never does -- the annotation is what the
-        // comment owns, so a comment is owned by whatever it is written
-        // in and never by an annotation.
+        // The other side of that: what a relationship says of itself is
+        // nested inside an annotation
         "owningAnnotatingRelationship" => ElementKind::Annotation,
         _ => return None,
     };

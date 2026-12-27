@@ -98,7 +98,8 @@ impl Workspace {
         // another name -- the metamodel redefines the one as the
         // other -- so both are kept, and whatever reads the type of a
         // typing reads this one too.
-        let (kind, source_prop, target_prop) = relationship_for(part, is_definition);
+        let (kind, source_prop, target_prop) =
+            relationship_for(part, is_definition, self.model.kind(elem));
         if kind == ElementKind::FeatureTyping
             && self.model.kind(target) == ElementKind::ConjugatedPortDefinition
         {
@@ -171,7 +172,19 @@ impl Workspace {
         // the steps are named from where the declaration is, not from
         // inside the relationship that will hold them
         let chain = self.chain_steps(elem, segments, steps);
-        let (kind, source_prop, target_prop) = relationship_for(part, is_definition);
+        self.refers_through_a_chain(elem, is_definition, part, chain)
+    }
+    /// The relationship of a feature with a chain it names, which owns the
+    /// feature that is the chain.
+    fn refers_through_a_chain(
+        &mut self,
+        elem: ElementId,
+        is_definition: bool,
+        part: SyntaxKind,
+        chain: Vec<ElementId>,
+    ) -> ElementId {
+        let (kind, source_prop, target_prop) =
+            relationship_for(part, is_definition, self.model.kind(elem));
         // the one an earlier pass made, as `reified` takes it:
         // the same declaring end, and a chain of its own through the same
         // steps
@@ -294,17 +307,18 @@ impl Workspace {
     ) -> Option<()> {
         let (keyword, source_prop, target_prop) = relation_ends(self.model.kind(id))?;
         let keyword = first_end_keyword(node, self.model.kind(id), keyword);
-        // `subset a.b subsets c.d;` writes a chain on either side, and a
-        // subsetting is one relationship the abstract syntax stands a
-        // chain feature under; a disjoining and an inverting take one at
-        // either end too (KerML 8.2.4.1.4, 8.2.4.3.6). A specialization or
-        // a typing relates types, and the published abstract syntax
-        // carries no chain beneath either.
-        let chains = self.model.kind(id).is_a(ElementKind::Subsetting)
-            || matches!(
-                self.model.kind(id),
-                ElementKind::Disjoining | ElementKind::FeatureInverting
-            );
+        // `subset a.b subsets c.d;` writes a chain on either side:
+        // `SpecificType : Specialization = specific = [QualifiedName] |
+        // specific += OwnedFeatureChain { ownedRelatedElement += specific }`
+        // and `GeneralType` the same (KerML 8.2.4.1.1), which a typing and
+        // a subsetting are written with too; a conjugation, a disjoining and
+        // an inverting have one at either end (8.2.4.1.2, 8.2.4.1.4,
+        // 8.2.4.3.6). A subclassification and a type featuring name what
+        // they relate.
+        let chains = !matches!(
+            self.model.kind(id),
+            ElementKind::Subclassification | ElementKind::TypeFeaturing
+        );
         let file = self.file_of(id);
         if let Some(operand) = operand_after(node, keyword) {
             self.resolve_operand_into(id, &operand, source_prop, stats, chains);
@@ -408,7 +422,22 @@ impl Workspace {
         // operand search looks at holds it -- and a succession that
         // relates nothing is a step the model cannot say follows.
         let mut beside = None;
-        if related.is_empty() && self.model.kind(id).is_a(ElementKind::ConnectorAsUsage) {
+        // `then n references b;` declares the end it runs to, which the
+        // builder made; what is left to say is where it runs from. What the
+        // two relate is read off the ends (`relate_named_ends`).
+        let named = self.model.kind(id).is_a(ElementKind::SuccessionAsUsage)
+            && has_leading(node, SyntaxKind::THEN_KW)
+            && !has_leading(node, SyntaxKind::FIRST_KW)
+            && self
+                .model
+                .owned(id)
+                .iter()
+                .any(|&it| self.model.flag(it, "isEnd") && self.source.contains_key(&it));
+        if named {
+            if let Some(source) = self.step_before(id).filter(|_| related.is_empty()) {
+                reached.push(Reached::Beside(source));
+            }
+        } else if related.is_empty() && self.model.kind(id).is_a(ElementKind::ConnectorAsUsage) {
             beside = self.declared_beside(id, node);
             if let Some(target) = self.wrapped_declaration(id, node).or(beside) {
                 related.push(target);
@@ -510,6 +539,9 @@ impl Workspace {
                     // own: `then done` named that one here.
                     let chain = self.steps_of(id, &segments, &steps);
                     let end = self.end_reaching(holder, chain, cross);
+                    if let Some(named) = first_end_name(node).filter(|_| place == 0) {
+                        self.try_set(end, "declaredName", Value::String(named));
+                    }
                     self.stands_at.insert(end, at);
                 }
                 // the end the statement leaves unwritten comes first
@@ -1085,7 +1117,17 @@ impl Workspace {
         // thing to relate.
         // A flow relates its ends through `FlowEnd`s, where the last step of what
         // one names is not part of the path but the thing that flows.
+        //
+        // A message has no ends: `MessageEventMember : ParameterMembership =
+        // MessageEvent`, `MessageEvent : EventOccurrenceUsage =
+        // OwnedReferenceSubsetting` (SysML 8.2.2.16).
         let flowing = self.model.kind(connector).is_a(ElementKind::Flow);
+        let message = flowing
+            && self
+                .source
+                .get(&connector)
+                .is_some_and(|it| has_leading(it, SyntaxKind::MESSAGE_KW));
+        let flowing = flowing && !message;
         // And the two languages stand a different element for an end
         // that is no flow's. KerML writes `ConnectorEnd : Feature`; SysML
         // writes `ConnectorEnd : ReferenceUsage`, since what a usage owns
@@ -1097,29 +1139,42 @@ impl Workspace {
         let end = self.reified(
             connector,
             match (flowing, sysml) {
+                _ if message => ElementKind::EventOccurrenceUsage,
                 (true, _) => ElementKind::FlowEnd,
+                // `InterfaceEnd : PortUsage` (SysML 8.2.2.14.2)
+                (false, true) if self.model.kind(connector).is_a(ElementKind::InterfaceUsage) => {
+                    ElementKind::PortUsage
+                }
                 (false, true) => ElementKind::ReferenceUsage,
                 (false, false) => ElementKind::Feature,
             },
-            &[("isEnd", Value::Bool(true))],
+            &[match message {
+                true => ("direction", Value::EnumLit("in")),
+                false => ("isEnd", Value::Bool(true)),
+            }],
         );
-        self.counts_one(end);
+        self.model.set_member_role(
+            end,
+            match message {
+                true => sysml_model::Role::Parameter,
+                false => sysml_model::Role::End,
+            },
+        );
+        if !message {
+            self.counts_one(end);
+        }
         // `ConnectorEnd = ( ownedRelationship +=
         // OwnedCrossMultiplicityMember )? ...`: how many at the far end go
         // with one here is the end's to say, through a feature of its own
         if let Some(cross) = cross.filter(|&it| self.model.owner(it) != Some(end)) {
             self.model.add_owned(end, cross);
         }
-        let chain = match chain.split_last() {
+        let (chain, flows) = match chain.split_last() {
             // the last step is the thing that flows
-            Some((&flows, path)) if flowing => {
-                let path = path.to_vec();
-                self.flowing_feature(end, flows);
-                path
-            }
+            Some((&flows, path)) if flowing => (path.to_vec(), Some(flows)),
             // an end is reified only for an operand that resolved, so what
             // is left names something: of no flow all of it is the path
-            _ => chain,
+            _ => (chain, None),
         };
         match chain.as_slice() {
             // One name is not a chain: the standard gives a feature
@@ -1136,15 +1191,21 @@ impl Workspace {
                     ],
                 );
             }
-            // `connect a.x to b;` is an end chained through `a` to `x`, and
-            // `chainingFeature` is derived from the `FeatureChaining`s the
-            // end owns. Kept alone, the model would say the end is a chain and
-            // hold none of the relationships that make one, and a document
-            // written from it would have no `ownedFeatureChaining` to read.
+            // `flow a to b;` names what flows and no path to it
+            [] => {}
+            // `connect a.x to b;` refers to the chain from `a` to `x`, a
+            // feature the subsetting owns: `OwnedReferenceSubsetting =
+            // referencedFeature = [QualifiedName] | referencedFeature =
+            // OwnedFeatureChain { ownedRelatedElement += referencedFeature }`
+            // (KerML 8.2.4.3.3, SysML 8.2.2.6.5)
             _ => {
-                self.try_set(end, "chainingFeature", Value::RefList(chain.clone()));
-                self.chainings(end, chain);
+                self.refers_through_a_chain(end, false, SyntaxKind::REFERENCES, chain);
             }
+        }
+        // `FlowEnd = ( ownedRelationship += FlowEndSubsetting )?
+        // ownedRelationship += FlowFeatureMember`
+        if let Some(flows) = flows {
+            self.flowing_feature(end, flows);
         }
         end
     }
@@ -1399,8 +1460,16 @@ impl Workspace {
 fn relationship_for(
     part: SyntaxKind,
     is_definition: bool,
+    of: ElementKind,
 ) -> (ElementKind, &'static str, &'static str) {
     match part {
+        // `type T specializes U;` -- `SpecializationPart : Type =
+        // SPECIALIZES ownedRelationship += OwnedSpecialization` (KerML
+        // 8.2.4.1.1): only a classifier has a `Subclassification`, whose two
+        // ends are classifiers
+        SyntaxKind::SUBSETTING if is_definition && !of.is_a(ElementKind::Classifier) => {
+            (ElementKind::Specialization, "specific", "general")
+        }
         SyntaxKind::SUBSETTING if is_definition => (
             ElementKind::Subclassification,
             "subclassifier",

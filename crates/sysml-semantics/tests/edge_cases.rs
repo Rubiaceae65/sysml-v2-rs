@@ -617,12 +617,16 @@ fn a_transition_owns_the_effect_it_declares() {
 ",
     )]);
     let model = ws.model();
-    // `do beep` declares nothing, no name either: what the transition
-    // does is an action of its own that performs `beep`
-    let made: Vec<_> = model
+    // each is a `TransitionPerformActionUsage : PerformActionUsage`. `do
+    // beep` declares nothing, no name either: what the transition does is an
+    // action of its own that performs `beep`
+    let performed =
+        |id: &sysml_model::ElementId| model.kind(*id) == ElementKind::PerformActionUsage;
+    let (declared, made): (Vec<_>, Vec<_>) = model
         .ids()
-        .filter(|&id| model.kind(id) == ElementKind::PerformActionUsage)
-        .collect();
+        .filter(performed)
+        .partition(|&id| model.name(id).is_some());
+    assert_eq!(declared.len(), 2);
     assert_eq!(made.len(), 1);
     assert_eq!(model.name(made[0]), None);
     assert_eq!(model.effective_name(made[0]), Some("beep"));
@@ -812,7 +816,7 @@ fn a_guarded_succession_is_a_transition_with_its_guard() {
             .owned(transition)
             .iter()
             .copied()
-            .find(|&it| model.kind(it) == ElementKind::SuccessionAsUsage)
+            .find(|&it| model.kind(it) == ElementKind::Succession)
             .expect("a transition relates through a succession of its own");
         assert_eq!(
             model.maybe(succession, "relatedFeature"),
@@ -1806,12 +1810,9 @@ fn an_end_chain_is_cut_where_the_dots_fall() {
         .owned(succession)
         .iter()
         .filter(|&&end| ws.model().maybe(end, "isEnd") == Some(&sysml_model::Value::Bool(true)))
-        .filter_map(|&end| match ws.model().maybe(end, "chainingFeature") {
-            Some(sysml_model::Value::RefList(chain)) => Some(chain.len()),
-            _ => None,
-        })
+        .map(|&end| sysml_model::end_reaches(ws.model(), end).len())
         .collect();
-    assert_eq!(chained, vec![2], "one chain of two steps: {chained:?}");
+    assert_eq!(chained, vec![2, 1], "one chain of two steps: {chained:?}");
 }
 
 /// `variant action a1;` is owned through a `VariantMembership`, and only
@@ -2657,7 +2658,7 @@ fn a_succession_records_what_it_follows() {
         let model = ws.model();
         model
             .ids()
-            .filter(|&id| model.kind(id).name() == "SuccessionAsUsage")
+            .filter(|&id| model.kind(id).is_a(ElementKind::Succession))
             .map(|id| match model.maybe(id, "relatedFeature") {
                 Some(sysml_model::Value::RefList(ends)) => ends
                     .iter()
@@ -3297,7 +3298,7 @@ fn an_else_and_a_list_of_ends_say_what_they_relate() {
                 .owned(it)
                 .iter()
                 .copied()
-                .find(|&c| ws.model().kind(c).is_a(ElementKind::SuccessionAsUsage))
+                .find(|&c| ws.model().kind(c).is_a(ElementKind::Succession))
                 .and_then(|s| {
                     ws.model()
                         .maybe(s, "relatedFeature")
@@ -3355,7 +3356,7 @@ fn a_transition_relates_through_its_succession_and_a_list_writes_ends() {
         .owned(transition)
         .iter()
         .copied()
-        .find(|&it| ws.model().kind(it).is_a(ElementKind::SuccessionAsUsage))
+        .find(|&it| ws.model().kind(it).is_a(ElementKind::Succession))
         .expect("a transition owns one");
     assert!(ws.model().maybe(transition, "relatedFeature").is_none());
     assert_eq!(

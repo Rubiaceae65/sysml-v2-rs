@@ -10,6 +10,43 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### An element is of the metaclass its production makes, and has what is said of it
+
+`sysmlv2-model`, `sysmlv2-semantics`, `sysmlv2-interchange`, `sysmlv2-cli`,
+`sysmlv2-diagram`, `sysmlv2-rust`
+
+Every production of both notations was written out by the grammar itself,
+and what the model has was held to it. What differed:
+
+- **Kinds.** `type T specializes U` has a `Specialization` (KerML 8.2.4.1.1).
+  `entry`, `do` and `exit action a : T`, and the effect of a transition, are
+  a `PerformActionUsage` (SysML 8.2.2.18.1, .3); the succession a transition
+  owns is a `Succession`; a bare `then b;` behind a state is a
+  `TransitionUsage`; the ends of an interface are a `PortUsage` (8.2.2.14);
+  `#M x;` is a `Usage` (8.2.2.27); what `{ in x; ... }` declares in SysML is
+  a `ReferenceUsage`. A message has two events for its parameters and no
+  ends (8.2.2.16). A word before the kind hides it no longer:
+  `constant merge m;`, `abstract first a then b;`, `ref bind a = b;`,
+  `timeslice fork f;`, `ref loop action a { }`.
+- **Memberships.** `EndFeatureMembership` is of the ends a connector writes;
+  an `end` a body declares is a `FeatureMembership`. What a relationship
+  says of itself it says through an `Annotation` (8.2.2.4.1).
+  `Role::End` is new, and a `match` on `Role` needs an arm for it.
+- **Words.** What stands behind a `then` is said of the step: `then private
+  ref action a;` made the succession private and referential, and `a` a
+  part. The visibility of `private exit`, of a result and of an alias is
+  kept. The direction of `in for n in xs` is not the `in` of the loop, whose
+  name and sequence were lost.
+- **Transitions.** `transition a then b;` leaves `a`: a name stands only
+  before a `first` (8.2.2.18.3). With a guard and braces it was an `if`.
+- **Chains.** `a.f` is a chain wherever an operand may be one: in `unions`,
+  `~`, a typing, a specialization written out, and before the arguments of
+  a call (KerML 8.2.4.1, 8.2.5.8.2).
+- **Names.** An alias has its name as `memberName`, and `Model::name`
+  answers it; the conjugate of a port definition declares none.
+- **Order.** What an element owns stands in the order of its production,
+  what nobody writes included.
+
 ### An `end` goes on to its declaration at the word that says the kind
 
 `sysmlv2-syntax`

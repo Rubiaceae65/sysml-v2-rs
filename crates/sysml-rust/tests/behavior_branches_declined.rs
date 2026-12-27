@@ -266,7 +266,8 @@ fn an_if_or_a_loop_without_what_it_needs_is_not_performed() {
     );
     assert_eq!(
         why_not_performed("\t\tloop { action a : Measure; } else { action b : Measure; }\n"),
-        "a loop whose `until` is no expression."
+        // an `else` of no `if` runs to what it names, and this one names nothing
+        "a succession whose ends did not resolve."
     );
 }
 

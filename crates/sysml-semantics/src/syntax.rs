@@ -58,7 +58,9 @@ pub(crate) fn names_an_end(node: &SyntaxNode) -> bool {
             .filter_map(|it| it.into_token())
             .any(|it| it.kind() == wanted)
     };
-    has(SyntaxKind::CONNECTOR_KW) && has(SyntaxKind::TO_KW) && !has(SyntaxKind::FROM_KW)
+    (has(SyntaxKind::CONNECTOR_KW) || has(SyntaxKind::MESSAGE_KW))
+        && has(SyntaxKind::TO_KW)
+        && !has(SyntaxKind::FROM_KW)
         // SysML's interface likewise only in front of a `connect`:
         // `interface b to c;` connects `b` and `c`
         || has(SyntaxKind::INTERFACE_KW) && has(SyntaxKind::TO_KW) && !has(SyntaxKind::CONNECT_KW)
@@ -66,6 +68,19 @@ pub(crate) fn names_an_end(node: &SyntaxNode) -> bool {
             && !has(SyntaxKind::BIND_KW)
             && !has(SyntaxKind::OF_KW)
             && node.children().any(|it| it.kind() == SyntaxKind::VALUE)
+}
+
+/// The name of the end a connector runs from, where the statement writes
+/// it in the place of a name of its own: `connector n references a to b;`
+/// (`ConnectorEnd = ( declaredName = NAME REFERENCES )?
+/// OwnedReferenceSubsetting`, KerML 8.2.5.5.1).
+pub(crate) fn first_end_name(node: &SyntaxNode) -> Option<String> {
+    let mut parts = node.children().filter(|_| names_an_end(node));
+    let name = parts.find(|it| it.kind() == SyntaxKind::NAME)?;
+    let refers = name
+        .next_sibling()
+        .is_some_and(|it| it.kind() == SyntaxKind::REFERENCES);
+    operand_segments(&name).pop().filter(|_| refers)
 }
 
 /// Whether the `=` in a statement writes a connector end rather than a
@@ -580,7 +595,7 @@ pub(crate) fn adapter_target(node: &SyntaxNode) -> Option<SyntaxNode> {
     if node.kind() == SyntaxKind::CONTROL_STMT {
         let mut parts = node
             .children_with_tokens()
-            .filter(|part| !part.kind().is_trivia());
+            .filter(|part| !part.kind().is_trivia() && !part.kind().is_visibility_kw());
         let performs = parts.next().is_some_and(|lead| {
             matches!(
                 lead.kind(),
@@ -934,7 +949,7 @@ pub(crate) fn end_operands(node: &SyntaxNode, of: ElementKind) -> Vec<SyntaxNode
         _ if node
             .children_with_tokens()
             .filter_map(|it| it.into_token())
-            .any(|it| it.kind() == SyntaxKind::BINDING_KW) =>
+            .any(|it| matches!(it.kind(), SyntaxKind::BINDING_KW | SyntaxKind::BIND_KW)) =>
         {
             return binding_operands(node)
         }
@@ -1021,7 +1036,14 @@ pub(crate) fn end_operands(node: &SyntaxNode, of: ElementKind) -> Vec<SyntaxNode
                 })
             })
             .filter_map(|element| element.into_node())
-            .find(|child| is_reference(child.kind()))
+            // `TransitionUsage = 'transition' ( UsageDeclaration 'first' )?
+            // FeatureChainMember ... 'then' ...` (SysML 8.2.2.18.3): the
+            // name of `transition a then b;` is the state it leaves
+            .find(|child| {
+                is_reference(child.kind())
+                    || child.kind() == SyntaxKind::NAME
+                        && has_leading(node, SyntaxKind::TRANSITION_KW)
+            })
     });
     let mut out = Vec::new();
     let mut after_keyword = false;

@@ -164,8 +164,9 @@ fn an_end_written_as_a_dotted_name_round_trips_its_chainings() {
     let objects = json.as_array().unwrap();
     let chained: Vec<&serde_json::Value> = objects
         .iter()
+        // what an end refers to: the feature its reference subsetting owns
         .filter(|it| {
-            it["isEnd"] == true
+            it["@type"] == "Feature"
                 && it["chainingFeature"]
                     .as_array()
                     .is_some_and(|c| !c.is_empty())

@@ -117,16 +117,30 @@ pub enum Role {
     /// what the notation of an action node hands it: the condition of an
     /// `if`, what a `send` sends, the body in braces
     Parameter,
+    /// what a connector relates through: the `a` and the `b` of `connect
+    /// a to b;`, and not an `end` declared in a body
+    End,
 }
 
 /// The membership an owned element is owned through.
 ///
 /// The standard picks a metaclass by what the member is to its owner: a
-/// declared role names it outright, a connector end gets an
-/// `EndFeatureMembership`, a directed feature of a behavior is a
-/// parameter, a trigger/guard/effect of a transition is a transition
-/// feature, any other feature of a type sits behind a
+/// declared role names it outright, a trigger/guard/effect of a transition
+/// is a transition feature, any other feature of a type sits behind a
 /// `FeatureMembership`, and anything else behind an `OwningMembership`.
+///
+/// A `ParameterMembership` is a role too: `ArgumentMember` and its kin
+/// make one for what an expression hands over, `NodeParameterMember` and
+/// its for what an action is handed. `in x;` and `in :>> x = y;` in a body
+/// are members like any other, directed as they are.
+///
+/// An `EndFeatureMembership` is a role: `ConnectorEndMember`,
+/// `InterfaceEndMember` and `FlowEndMember` make one, and an `end`
+/// declared in the body of an association or a definition is a member
+/// like any other (`OwnedFeatureMember : FeatureMembership`, KerML
+/// 8.2.4.1.6; `OccurrenceUsageMember : FeatureMembership`, SysML
+/// 8.2.2.6.1). Which features are ends says `isEnd`, and not what owns
+/// them (`deriveTypeOwnedEndFeature`).
 ///
 /// The model holds ownership directly and keeps the membership's own facts
 /// on the member -- its visibility and its role, read through
@@ -151,6 +165,7 @@ pub fn membership_of(role: Role) -> ElementKind {
         Role::Verify => ElementKind::RequirementVerificationMembership,
         Role::Render => ElementKind::ViewRenderingMembership,
         Role::Parameter => ElementKind::ParameterMembership,
+        Role::End => ElementKind::EndFeatureMembership,
     }
 }
 
@@ -214,27 +229,8 @@ pub fn membership_kind(model: &Model, owned: ElementId) -> ElementKind {
     {
         return ElementKind::OwningMembership;
     }
-    if model.flag(owned, "isEnd") {
-        return ElementKind::EndFeatureMembership;
-    }
     if transition_role(model, owned).is_some() {
         return ElementKind::TransitionFeatureMembership;
-    }
-    // What an expression hands over. `ArgumentMember : ParameterMembership
-    // = ownedMemberParameter = Argument` and its kin are the only
-    // productions that write one, and none of them writes a name --
-    // `Argument : Feature = ownedRelationship += ArgumentValue`. A
-    // `function f { in x; inout y; out z; }` writes its parameters as
-    // `TypeBodyElement`s, which are ordinary feature memberships, and
-    // `parameterDirection()` says a parameter membership's parameter is
-    // always `in`: read the other way round, every `out` parameter in
-    // the corpus would be one whose direction is not what its own
-    // membership requires.
-    if model.maybe(owned, "direction").is_some()
-        && owner_kind.is_a(ElementKind::Expression)
-        && model.name(owned).is_none()
-    {
-        return ElementKind::ParameterMembership;
     }
     ElementKind::FeatureMembership
 }
@@ -642,6 +638,21 @@ pub fn transition_source_member(model: &Model, transition: ElementId) -> Option<
     })
 }
 
+/// Whether what a connector owns is one of what it runs between: an end, or
+/// an event of a message, which is a parameter of it and no end
+/// (`MessageEventMember : ParameterMembership = MessageEvent`, SysML
+/// 8.2.2.16).
+pub fn is_run_between(model: &Model, id: ElementId) -> bool {
+    let of_a_flow = || {
+        let owner = model.owner(id);
+        owner.is_some_and(|it| model.kind(it).is_a(ElementKind::FlowUsage))
+    };
+    model.flag(id, "isEnd")
+        || model.kind(id) == ElementKind::EventOccurrenceUsage
+            && model.member_role(id) == Some(Role::Parameter)
+            && of_a_flow()
+}
+
 /// What a connector end reaches, in the order it reaches it.
 ///
 /// An end written as a chain -- `connect w.hub to a.mount` -- holds the
@@ -836,10 +847,24 @@ struct MemberSide {
     kept_text: bool,
 }
 
+/// The property that says what an element is called, by its metaclass: an
+/// alias is a membership and calls its member something (`AliasMember :
+/// Membership = ... memberName = NAME`), and any other element is declared
+/// under a name.
+fn called(kind: ElementKind) -> (&'static str, &'static str) {
+    match kind {
+        ElementKind::Membership => ("memberName", "memberShortName"),
+        _ => ("declaredName", "declaredShortName"),
+    }
+}
+
 /// Arena holding every element of one model.
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     elements: Vec<ElementData>,
+    /// The names of the elements that declare none and have one. See
+    /// [`Model::call`].
+    called: std::collections::HashMap<ElementId, String>,
 }
 
 impl Model {
@@ -1127,9 +1152,30 @@ impl Model {
         self.types_of(feature).next()
     }
 
-    /// `declaredName`, the primary name of an element (if any).
+    /// The primary name an element has of its own, if any: its
+    /// `declaredName`, the `memberName` an alias gives, or the name that
+    /// follows from where it stands ([`Model::call`]).
     pub fn name(&self, id: ElementId) -> Option<&str> {
-        self.get(id, "declaredName").and_then(Value::as_str)
+        let declared = self.maybe(id, called(self.kind(id)).0);
+        let declared = declared.and_then(Value::as_str);
+        declared.or_else(|| self.called.get(&id).map(String::as_str))
+    }
+
+    /// The short name an element has of its own, if any: its
+    /// `declaredShortName`, or the `memberShortName` an alias gives.
+    pub fn own_short_name(&self, id: ElementId) -> Option<&str> {
+        self.maybe(id, called(self.kind(id)).1)
+            .and_then(Value::as_str)
+    }
+
+    /// Give an element the name it has without declaring it.
+    ///
+    /// The `ConjugatedPortDefinition` of `port def P` is called `~P`, and no
+    /// production declares that: `effectiveName()` is "the name of the
+    /// originalPortDefinition, with the character ~ prepended" (SysML
+    /// 8.3.12.2).
+    pub fn call(&mut self, id: ElementId, name: String) {
+        self.called.insert(id, name);
     }
 
     /// The name an element answers to.
@@ -1151,12 +1197,12 @@ impl Model {
     /// the Rust generator each kept a copy of this rule, and no two agreed on
     /// the reference case.
     pub fn effective_name(&self, id: ElementId) -> Option<&str> {
-        self.named_after(id, "declaredName")
+        self.name(self.naming_element(id)?)
     }
 
     /// [`Model::effective_name`], for the short name.
     pub fn effective_short_name(&self, id: ElementId) -> Option<&str> {
-        self.named_after(id, "declaredShortName")
+        self.own_short_name(self.naming_element(id)?)
     }
 
     /// The element whose declaration [`Model::effective_name`] reads: `id`
@@ -1172,10 +1218,7 @@ impl Model {
         let mut visited = std::collections::HashSet::new();
         loop {
             // one that declared either name is named, and borrows nothing
-            let declares = ["declaredName", "declaredShortName"]
-                .iter()
-                .any(|declared| self.maybe(at, declared).is_some());
-            if declares {
+            if self.name(at).is_some() || self.own_short_name(at).is_some() {
                 return Some(at);
             }
             if !visited.insert(at) {
@@ -1203,11 +1246,6 @@ impl Model {
                 self.maybe(rel, target).and_then(Value::as_id)
             })?;
         }
-    }
-
-    fn named_after(&self, id: ElementId, prop: &str) -> Option<&str> {
-        let names = self.naming_element(id)?;
-        self.maybe(names, prop).and_then(Value::as_str)
     }
 
     /// Depth-first traversal of the ownership tree from `root`.

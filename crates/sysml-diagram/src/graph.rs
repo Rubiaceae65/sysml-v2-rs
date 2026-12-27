@@ -322,6 +322,7 @@ fn compartment_of(model: &Model, member: ElementId) -> &'static str {
             Role::Return | Role::Result => "result",
             Role::Render => "rendering",
             Role::Parameter => "parameter",
+            Role::End => "ends",
         };
     }
     let kind = model.kind(member);
@@ -1463,7 +1464,7 @@ fn single_reference(model: &Model, element: ElementId, property: &str) -> Option
 /// Req1_Derivation { end #original r1 : Req1; }`. What it is typed by is
 /// the box it reaches; its own name goes on the line.
 fn typed_end(model: &Model, end: ElementId) -> Option<(ElementId, String)> {
-    if !model.flag(end, "isEnd") {
+    if !sysml_model::is_run_between(model, end) {
         return None;
     }
     // `end [1] part bead : TireBead` writes the multiplicity between the
@@ -1537,7 +1538,7 @@ fn connector_ends(model: &Model, connector: ElementId) -> Vec<End> {
     model
         .owned(connector)
         .iter()
-        .filter(|&&end| relates || model.flag(end, "isEnd"))
+        .filter(|&&end| relates || sysml_model::is_run_between(model, end))
         .filter_map(|&end| {
             let (target, role) = chained_end(model, end).or_else(|| typed_end(model, end))?;
             Some(End {
@@ -1835,7 +1836,7 @@ fn compositions_of(
         // relationships, and a `part big :> engine` joined to nothing reads as
         // unrelated to the engine it is one of.
         if model.kind(child).is_a(ElementKind::ConnectorAsUsage)
-            || model.flag(child, "isEnd")
+            || sysml_model::is_run_between(model, child)
             || annotation_relation(model, child).is_some()
         {
             continue;
@@ -2033,7 +2034,15 @@ fn itself_and_supertypes(model: &Model, ty: ElementId) -> Vec<ElementId> {
 /// enumeration is a variation by definition and is never written as one.
 fn box_keyword(model: &Model, element: ElementId) -> String {
     let kind = model.kind(element);
-    let mut written = keyword(kind);
+    // `entry action a : T;` performs what it declares, and says `action`
+    let acts = matches!(
+        model.member_role(element),
+        Some(Role::Entry | Role::Do | Role::Exit)
+    );
+    let mut written = match kind == ElementKind::PerformActionUsage && acts {
+        true => keyword(ElementKind::ActionUsage),
+        false => keyword(kind),
+    };
     let enumeration = kind == ElementKind::EnumerationDefinition;
     for (flag, prefix) in [("isIndividual", "individual"), ("isVariation", "variation")] {
         if model.flag(element, flag) && !(enumeration && prefix == "variation") {
@@ -2414,7 +2423,7 @@ fn features_except(
         // carries no name of its own -- what it reaches lends it one --
         // so what tells it from a member written as a reference is that
         // it is an end.
-        if model.name(child).is_none() && model.flag(child, "isEnd") {
+        if model.name(child).is_none() && sysml_model::is_run_between(model, child) {
             continue;
         }
         let Some(name) = model.effective_name(child) else {

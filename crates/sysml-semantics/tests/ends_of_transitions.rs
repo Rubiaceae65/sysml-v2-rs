@@ -38,14 +38,7 @@ fn a_transition_leads_where_its_succession_does() {
                 .iter()
                 .filter(|it| model.flag(**it, "isEnd"));
             for (end, related) in ends.zip(related) {
-                let refers = model
-                    .owned(*end)
-                    .iter()
-                    .find_map(|it| model.maybe(*it, "referencedFeature").and_then(Value::as_id));
-                let reaches = match model.maybe(*end, "chainingFeature").and_then(Value::as_ids) {
-                    Some(steps) => steps.last().copied(),
-                    None => refers,
-                };
+                let reaches = sysml_model::end_reaches(model, *end).last().copied();
                 assert_eq!(
                     reaches.map(|it| workspace.qualified_name_of(it)),
                     Some(workspace.qualified_name_of(*related)),

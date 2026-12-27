@@ -377,14 +377,14 @@ fn succession_ends(doc: &[Value], succession: usize) -> Vec<usize> {
 
 /// The ends of the succession a transition holds.
 fn ends(doc: &[Value], transition: usize) -> Vec<usize> {
-    succession_ends(doc, owned(doc, transition, "SuccessionAsUsage")[0])
+    succession_ends(doc, owned(doc, transition, "Succession")[0])
 }
 
 #[test]
 fn a_transition_whose_succession_is_no_succession_is_not_written() {
     let w = written_after(MACHINE, true, |doc| {
         for transition in all(doc, "TransitionUsage") {
-            for succession in owned(doc, transition, "SuccessionAsUsage") {
+            for succession in owned(doc, transition, "Succession") {
                 doc[succession]["@type"] = json!("BindingConnectorAsUsage");
             }
         }
@@ -445,7 +445,9 @@ fn what_a_succession_runs_to_must_be_something_that_can_be_named() {
         let w = written_after(MACHINE, kept, |doc| {
             // the end of every succession that says what it runs to now
             // refers to the end itself, which has no name
-            for succession in all(doc, "SuccessionAsUsage") {
+            let mut every = all(doc, "SuccessionAsUsage");
+            every.extend(all(doc, "Succession"));
+            for succession in every {
                 let Some(&to) = succession_ends(doc, succession).last() else {
                     continue;
                 };

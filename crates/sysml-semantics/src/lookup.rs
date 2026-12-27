@@ -864,8 +864,13 @@ impl Workspace {
         // what the member was declared with, read from the model rather
         // than worked out from the syntax a second time
         let vis = self.model.member_visibility(elem).unwrap_or_else(|| {
-            // nothing written: an import keeps to itself, a member does not
-            if self.model.kind(elem).is_a(ElementKind::Import) {
+            // nothing written: an import keeps to itself, a member does not.
+            // By the letter so does the import of the package that `import
+            // A::*[@X]` imports, and brings nothing in; what the brackets
+            // let through is what the statement is written for
+            if self.model.kind(elem).is_a(ElementKind::Import)
+                && !self.is_what_brackets_import(elem)
+            {
                 Vis::Private
             } else {
                 Vis::Public
@@ -878,6 +883,12 @@ impl Workspace {
     /// looked up for.
     fn is_of_the_file_asking(&self, import: ElementId) -> bool {
         self.origin == self.root || self.file_of(self.origin) == self.file_of(import)
+    }
+    /// Whether an import stands in the package a filtered import owns.
+    fn is_what_brackets_import(&self, import: ElementId) -> bool {
+        let package = self.model.owner(import);
+        let around = package.and_then(|it| self.model.owner(it));
+        around.is_some_and(|it| self.model.kind(it).is_a(ElementKind::Import))
     }
     pub(crate) fn visible(&mut self, elem: ElementId, access: Access) -> bool {
         match access {
@@ -906,12 +917,7 @@ impl Workspace {
             Some(name) => names.push(name.to_string()),
             None => names.extend(self.effective_name(elem)),
         }
-        names.extend(
-            self.model
-                .get(elem, "declaredShortName")
-                .and_then(Value::as_str)
-                .map(String::from),
-        );
+        names.extend(self.model.own_short_name(elem).map(String::from));
         names
     }
     /// Effective name of an unnamed feature from its first redefinition (or

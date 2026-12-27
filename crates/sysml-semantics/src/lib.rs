@@ -1605,11 +1605,17 @@ impl Workspace {
     /// The same, without the copy -- which is what a search over every
     /// documented element in the library wants.
     fn documented(&self, elem: ElementId) -> Option<&str> {
+        // a relationship owns what documents it through an annotation
+        let through = |c: &ElementId| match self.model.kind(*c) {
+            ElementKind::Annotation => self.model.owned(*c).first().copied(),
+            _ => Some(*c),
+        };
         self.model
             .owned(elem)
             .iter()
-            .find(|c| self.model.kind(**c) == ElementKind::Documentation)
-            .and_then(|d| self.model.maybe(*d, "body"))
+            .filter_map(through)
+            .find(|c| self.model.kind(*c) == ElementKind::Documentation)
+            .and_then(|d| self.model.maybe(d, "body"))
             .and_then(Value::as_str)
     }
 }

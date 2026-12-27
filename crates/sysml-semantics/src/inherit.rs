@@ -188,6 +188,14 @@ impl Workspace {
         for target in conjugated {
             push_supertype(&mut supers, elem, target);
         }
+        // A chain, `a.f`, has what its last step has: `Feature::typingFeatures`
+        // appends `chainingFeature->last()` to what it subsets. One an
+        // operand is written as has no declaration of its own to read.
+        if !self.source.contains_key(&elem) {
+            if let Some(&last) = self.model.chaining_feature(elem).last() {
+                push_supertype(&mut supers, elem, last);
+            }
+        }
         // A relationship the standard implies is written into the model
         // and nowhere else, so the source cannot answer for it -- an
         // owned cross feature subsets the cross feature of the end its

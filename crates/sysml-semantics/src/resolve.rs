@@ -531,17 +531,20 @@ impl Workspace {
                         // `crossedFeature.chainingFeature->at(2)`, and
                         // `validateCrossSubsettingCrossedFeature` holds the first step to being
                         // the other end of the association.
-                        let names_a_chain = matches!(
-                            part_kind,
-                            SyntaxKind::CROSSES_KW
-                                | SyntaxKind::REDEFINITION
-                                | SyntaxKind::REFERENCES
-                                | SyntaxKind::DISJOINT_KW
-                                // `OwnedFeatureInverting = ... |
-                                // invertingFeature = OwnedFeatureChain`
-                                | SyntaxKind::INVERSE_KW
-                        ) || part_kind == SyntaxKind::SUBSETTING
-                            && !is_definition;
+                        //
+                        // So is every other operand but two: `GeneralType =
+                        // general = [QualifiedName] | general +=
+                        // OwnedFeatureChain`, `OwnedConjugation`, `Unioning`
+                        // and the like (KerML 8.2.4.1). An
+                        // `OwnedSubclassification` and an
+                        // `OwnedTypeFeaturing` name what they relate.
+                        let names_a_chain = match part_kind {
+                            SyntaxKind::FEATURED_KW => false,
+                            SyntaxKind::SUBSETTING => {
+                                !is_definition || !self.model.kind(id).is_a(ElementKind::Classifier)
+                            }
+                            _ => true,
+                        };
                         let made = match names_a_chain {
                             true => self.reify_through(
                                 id,
@@ -574,21 +577,70 @@ impl Workspace {
     fn stand_in_order(&mut self, ids: &[ElementId]) {
         for &owner in ids {
             let owned = self.model.owned(owner);
-            if owned.len() < 2 || !owned.iter().any(|it| self.stands_at.contains_key(it)) {
+            let is_placed = |it: &ElementId| {
+                self.stands_at.contains_key(it)
+                    || self.model.member_role(*it) == Some(Role::Parameter)
+                    || self.model.kind(*it).is_a(ElementKind::MetadataFeature)
+            };
+            if owned.len() < 2 || !owned.iter().any(is_placed) {
                 continue;
             }
-            let Some(node) = self.source.get(&owner) else {
+            // The variable of a loop is written in the loop, behind its `for`.
+            let of_a_loop = self.model.owner(owner).filter(|&it| {
+                self.model.kind(it) == ElementKind::ForLoopActionUsage
+                    && self.model.member_role(owner).is_none()
+            });
+            let Some(node) = self
+                .source
+                .get(&owner)
+                .or_else(|| self.source.get(&of_a_loop?))
+            else {
                 continue;
+            };
+            let from = match self.source.contains_key(&owner) {
+                true => node.text_range().start(),
+                false => node
+                    .children_with_tokens()
+                    .find(|it| it.kind() == SyntaxKind::FOR_KW)
+                    .map_or(node.text_range().start(), |it| it.text_range().start()),
             };
             let clause = |kind: SyntaxKind| {
                 node.descendants()
                     .take_while(|it| it.kind() != SyntaxKind::BODY)
+                    .filter(|it| it.text_range().start() >= from)
                     .find(|it| it.kind() == kind)
                     .map(|it| it.text_range().start())
             };
+            // What an action is handed has no place of its own where nothing
+            // is written for it. It stands behind the word that says the
+            // kind of the node, and behind what is declared before that:
+            // `action a : T accept S via p;` types `a` first
+            // (`AcceptNodeDeclaration = ActionNodeUsageDeclaration?
+            // 'accept' AcceptParameterPart`).
+            let is_transition = self.model.kind(owner) == ElementKind::TransitionUsage;
+            let word = |of: &dyn Fn(SyntaxKind) -> bool| {
+                node.children_with_tokens()
+                    .find(|it| of(it.kind()))
+                    .map(|it| it.text_range().start())
+            };
+            // Of a transition it stands behind the source it names, and its
+            // succession where the `then` is.
+            let hands = match is_transition {
+                true => owned
+                    .iter()
+                    .find(|&&it| self.model.kind(it) == ElementKind::Membership)
+                    .and_then(|it| self.stands_at.get(it).copied()),
+                false => word(&hands_over),
+            };
+            let then = word(&|it| it == SyntaxKind::THEN_KW).filter(|_| is_transition);
+            let walks = self.model.kind(owner) == ElementKind::ForLoopActionUsage;
             let mut last = node.text_range().start();
             let mut at: HashMap<ElementId, TextSize> = HashMap::new();
+            // Where the last of what it is handed stands: they are in the order
+            // of their positions, which is what each is known by.
+            let mut before = last;
             for &child in owned {
+                let handed = self.model.member_role(child) == Some(Role::Parameter);
                 let written = self
                     .stands_at
                     .get(&child)
@@ -596,10 +648,36 @@ impl Workspace {
                     .or_else(|| match self.model.kind(child) {
                         ElementKind::MultiplicityRange => clause(SyntaxKind::MULTIPLICITY),
                         ElementKind::FeatureValue => clause(SyntaxKind::VALUE),
+                        // `PortDefinition = DefinitionPrefix 'port' 'def'
+                        // Definition ConjugatedPortDefinitionMember`: last
+                        ElementKind::ConjugatedPortDefinition => Some(node.text_range().end()),
+                        // `IndividualDefinition = ... 'def' Definition
+                        // EmptyMultiplicityMember`: last; and where a word
+                        // says the kind, behind its `individual`: first
+                        ElementKind::Multiplicity if !self.source.contains_key(&child) => {
+                            Some(match word(&SyntaxKind::is_def_kind_kw) {
+                                Some(_) => node.text_range().start(),
+                                None => node.text_range().end(),
+                            })
+                        }
+                        // `ForLoopNode = ActionNodePrefix 'for'
+                        // ForVariableDeclarationMember ...`: behind what
+                        // the prefix declares
+                        ElementKind::ReferenceUsage if walks && !handed => {
+                            word(&|it| it == SyntaxKind::FOR_KW)
+                        }
                         _ => None,
                     })
-                    .or_else(|| self.source.get(&child).map(|it| it.text_range().start()));
+                    .or_else(|| self.source.get(&child).map(|it| it.text_range().start()))
+                    .or_else(|| hands.filter(|_| handed).map(|it| it.max(last).max(before)))
+                    .or_else(|| {
+                        let succeeds = self.model.kind(child) == ElementKind::Succession;
+                        then.filter(|_| succeeds).map(|it| it.max(last))
+                    });
                 last = written.unwrap_or(last);
+                if handed {
+                    before = last;
+                }
                 at.insert(child, last);
             }
             self.model.order_owned(owner, |child| at[&child]);
@@ -664,4 +742,23 @@ impl Workspace {
             }
         }
     }
+}
+
+/// Whether a word says which action node a statement is, and what it is
+/// handed is written behind it (SysML 8.2.2.17).
+fn hands_over(word: SyntaxKind) -> bool {
+    use SyntaxKind::*;
+    matches!(
+        word,
+        ACCEPT_KW
+            | SEND_KW
+            | ASSIGN_KW
+            | TERMINATE_KW
+            | WHILE_KW
+            | LOOP_KW
+            | FOR_KW
+            | IF_KW
+            // the `if c` of a declaration is one node
+            | COND_EXPR
+    )
 }

@@ -59,7 +59,7 @@ fn collect(model: &Model, element: ElementId, depth: usize, rows: &mut Vec<Row>)
     // what either holds is the language's machinery, and every parameter
     // in it borrows a name from the library.
     let machinery = model.name(element).is_none()
-        && (model.flag(element, "isEnd") || kind.is_a(ElementKind::Expression));
+        && (sysml_model::is_run_between(model, element) || kind.is_a(ElementKind::Expression));
     if machinery {
         return;
     }

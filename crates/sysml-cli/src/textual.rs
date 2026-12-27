@@ -502,7 +502,7 @@ impl Writer<'_> {
             Some(Role::Frame) => "frame",
             Some(Role::Verify) => "verify",
             Some(Role::Render) => "render",
-            Some(Role::Result | Role::Parameter) | None => "",
+            Some(Role::Result | Role::Parameter | Role::End) | None => "",
         };
         if !said.is_empty() {
             words.push(said.to_string());
@@ -637,6 +637,13 @@ impl Writer<'_> {
         }
         // `perform x;` -- a performance, exhibition, inclusion or event of
         // no name of its own is written as the one thing it refers to
+        // `entry action a : T;` performs what it declares: `StateActionUsage
+        // = ... | 'action' ...PerformActionUsageDeclaration`
+        let in_role = matches!(role, Some(Role::Entry | Role::Do | Role::Exit));
+        let keyword = match kind == K::PerformActionUsage && in_role {
+            true => "action",
+            false => keyword,
+        };
         let shorthand = performs(kind).and_then(|word| {
             let anonymous =
                 self.declared(elem).is_none() && model.maybe(elem, "declaredShortName").is_none();
@@ -646,7 +653,6 @@ impl Writer<'_> {
                 .map(|target| (word, target))
         });
         if let Some((word, target)) = shorthand {
-            let in_role = matches!(role, Some(Role::Entry | Role::Do | Role::Exit));
             match kind == K::AssertConstraintUsage && model.flag(elem, "isNegated") {
                 true => words.push(format!("{word} not {target}")),
                 // `do senseTemperature;` performs what it names
@@ -1015,7 +1021,7 @@ impl Writer<'_> {
             .owned(elem)
             .iter()
             .copied()
-            .filter(|&it| model.flag(it, "isEnd") && !model.flag(it, "isImplied"))
+            .filter(|&it| sysml_model::is_run_between(model, it) && !model.flag(it, "isImplied"))
             .collect();
         if ends.is_empty() || model.kind(elem).is_a(K::Definition) {
             return false;
@@ -1299,7 +1305,7 @@ impl Writer<'_> {
             .owned(succession)
             .iter()
             .copied()
-            .filter(|&it| model.flag(it, "isEnd") && !model.flag(it, "isImplied"))
+            .filter(|&it| sysml_model::is_run_between(model, it) && !model.flag(it, "isImplied"))
             .collect();
         let reached = |end: ElementId| -> Option<ElementId> {
             if model.name(end).is_some() {
@@ -1355,7 +1361,7 @@ impl Writer<'_> {
             .owned(elem)
             .iter()
             .copied()
-            .filter(|&it| model.flag(it, "isEnd"))
+            .filter(|&it| sysml_model::is_run_between(model, it))
             .collect();
         if self.step_before(elem) != Some(source) || !self.says_nothing(elem, &ends) {
             return false;
@@ -1505,7 +1511,7 @@ impl Writer<'_> {
             .owned(succession)
             .iter()
             .copied()
-            .filter(|&it| model.flag(it, "isEnd"))
+            .filter(|&it| sysml_model::is_run_between(model, it))
             .collect();
         let [source, target] = ends.as_slice() else {
             return false;
@@ -2408,7 +2414,7 @@ impl Writer<'_> {
                     .iter()
                     .copied()
                     .filter(|&it| {
-                        model.kind(it) == K::Feature
+                        matches!(model.kind(it), K::Feature | K::ReferenceUsage)
                             && model.direction(it) == Some("in")
                             && model.name(it).is_some()
                     })

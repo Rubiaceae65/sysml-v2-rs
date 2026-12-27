@@ -2511,11 +2511,13 @@ impl Server {
             let Some(&elem) = published.get(id) else {
                 return false;
             };
-            document.push(json!({
-                "@type": base.kind(elem).name(),
-                "@id": id,
-                "declaredName": id,
-            }));
+            // an alias has its name as what it calls its member
+            let kind = base.kind(elem);
+            let named = match kind == sysml_model::ElementKind::Membership {
+                true => "memberName",
+                false => "declaredName",
+            };
+            document.push(json!({ "@type": kind.name(), "@id": id, named: id }));
             outside.insert(id.to_string(), elem);
             true
         };

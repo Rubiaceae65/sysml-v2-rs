@@ -232,16 +232,20 @@ fn of_element(
             .into_iter()
             .map(|it| Stated::Element(Subject::Element(it)))
             .collect(),
-        "visibility" if kind.is_a(ElementKind::Import) => {
-            let visibility = model.member_visibility(id).unwrap_or(Vis::Private);
+        // `VisibilityKind` of a membership is `public` where nothing is said
+        // and of an import `private`. An alias, a filter and the like are
+        // memberships the model holds, and say it themselves
+        "visibility" => {
+            let unsaid = match kind.is_a(ElementKind::Import) {
+                true => Vis::Private,
+                false => Vis::Public,
+            };
+            let visibility = model.member_visibility(id).unwrap_or(unsaid);
             vec![Stated::Literal(visibility.keyword().to_string())]
         }
         // a requirement's `reqId` redefines `declaredShortName`, and the
         // notation has one place for the two
         "reqId" => text(short_name()),
-        // an alias says itself what it calls its member
-        "memberName" => text(model.name(id)),
-        "memberShortName" => text(short_name()),
         _ => unsaid(meta),
     }
 }

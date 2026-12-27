@@ -161,6 +161,25 @@ impl Workspace {
             if let Some(membership) = standing {
                 self.try_set(membership, "memberElement", Value::Ref(target));
             }
+            // or the chain it owns, `a.f(x)`: each step looked up with what is
+            // in front of it
+            let chain = self.model.owned(elem).first().copied().filter(|&it| {
+                self.model.kind(it) == ElementKind::Feature
+                    && self.model.owning_member(it)
+                    && standing.is_none()
+                    && !asks_about_a_type
+                    && !chains
+            });
+            let callee = self.source.get(&elem).and_then(invoked_by_name);
+            if let Some((chain, callee)) = chain.zip(callee) {
+                let (segments, steps) = (operand_segments(&callee), operand_chain_steps(&callee));
+                let reached = self.chain_steps(elem, &segments, &steps);
+                self.try_set(chain, "chainingFeature", Value::RefList(reached.clone()));
+                self.chainings(chain, reached);
+                // it has what the last step has: `Feature::supertypes`
+                self.supertypes.remove(&chain);
+                self.supertypes.remove(&elem);
+            }
             // `private calc getElapsedUtcTime { ... }` names no type,
             // and `validateInvocationExpressionInstantiatedType` holds
             // what invokes it to invoking something typed by a
@@ -513,10 +532,13 @@ impl Workspace {
             // `NamedArgument : Feature = ownedRelationship +=
             // ParameterRedefinition '=' ...`: a name is the author's, and
             // only the order of what is handed is left to be inferred
-            if !says_which {
-                self.model.set(redefinition, "isImplied", Value::Bool(true));
-                self.model
-                    .set(argument, "isImpliedIncluded", Value::Bool(true));
+            match says_which {
+                true => self.model.order_owned(argument, |it| it != redefinition),
+                false => {
+                    self.model.set(redefinition, "isImplied", Value::Bool(true));
+                    self.model
+                        .set(argument, "isImpliedIncluded", Value::Bool(true));
+                }
             }
             // what it specializes was worked out before this was written
             self.supertypes.remove(&argument);
@@ -539,7 +561,7 @@ impl Workspace {
             let Some(feature) = self.names_a_parameter(argument, constructed, stats) else {
                 continue;
             };
-            self.reified(
+            let redefinition = self.reified(
                 argument,
                 ElementKind::Redefinition,
                 &[
@@ -547,6 +569,7 @@ impl Workspace {
                     ("redefinedFeature", Value::Ref(feature)),
                 ],
             );
+            self.model.order_owned(argument, |it| it != redefinition);
             self.supertypes.remove(&argument);
         }
         Some(())

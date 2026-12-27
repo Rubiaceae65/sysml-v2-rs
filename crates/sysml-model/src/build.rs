@@ -132,6 +132,9 @@ fn build_node(
             let (owner, written) = owner.zip(node.children().next())?;
             let result = value_expression(model, owner, &written, built);
             model.set_member_role(result, Role::Result);
+            if let Some(visibility) = member_visibility(node) {
+                model.set_member_visibility(result, visibility);
+            }
             built.statements.push((result, node.clone()));
             return Some(result);
         }
@@ -171,9 +174,14 @@ fn build_node(
     // A leading `first` writes none: it names which step comes first and
     // nothing flows into it.
     if let Some(owner) = owner {
-        if kind != ElementKind::SuccessionAsUsage && matches!(tokens(node).next(), Some(THEN_KW)) {
+        let runs_itself = kind == ElementKind::SuccessionAsUsage
+            || kind == ElementKind::TransitionUsage && leaves_a_state(node);
+        if !runs_itself && leading(node) == Some(THEN_KW) {
             let flow = model.create(ElementKind::SuccessionAsUsage);
             model.add_owned(owner, flow);
+            let composite = model.kind(owner).is_a(ElementKind::Type)
+                && is_part_of(ElementKind::SuccessionAsUsage, model.kind(owner));
+            model.set(flow, "isComposite", Value::Bool(composite));
             built.source.push((flow, node.clone()));
         }
     }
@@ -185,7 +193,30 @@ fn build_node(
     // ends". So this element is the cross feature, and where it goes is not
     // known until the end it belongs to has been built.
     let crossed = crossing_declaration(node);
+    // `dependency from A to B { @Why; }`, `alias Z for A { doc /* .. */ }`,
+    // `#Why dependency from A to B;`: what is said of a relationship it is
+    // said of by an annotation. `RelationshipBody = ';' | '{' (
+    // ownedRelationship += OwnedAnnotation )* '}'` with `OwnedAnnotation :
+    // Annotation = ownedRelatedElement += AnnotatingElement` (SysML 8.2.2.2,
+    // 8.2.2.4.1), and `PrefixMetadataAnnotation : Annotation` before it. A
+    // namespace has a member there, and holds it as one.
+    let owner = match owner {
+        Some(of)
+            if kind.is_a(ElementKind::AnnotatingElement)
+                && model.kind(of).is_a(ElementKind::Relationship)
+                && !model.kind(of).is_a(ElementKind::Namespace) =>
+        {
+            let annotation = model.create(ElementKind::Annotation);
+            model.add_owned(of, annotation);
+            model.set(annotation, "annotatedElement", Value::Ref(of));
+            Some(annotation)
+        }
+        _ => owner,
+    };
     let id = model.create(kind);
+    if let Some(annotation) = owner.filter(|&it| model.kind(it) == ElementKind::Annotation) {
+        model.set(annotation, "annotatingElement", Value::Ref(id));
+    }
     built.source.push((id, node.clone()));
     if crossed.is_none() {
         match owner {
@@ -194,10 +225,19 @@ fn build_node(
         }
     }
 
+    // `AliasMember : Membership = MemberPrefix 'alias' ( '<'
+    // memberShortName = NAME '>' )? ( memberName = NAME )? 'for' ...`: the
+    // name is what the alias calls its member, and none of its own
+    let (named, short_named) = match kind == ElementKind::Membership {
+        true => ("memberName", "memberShortName"),
+        false => ("declaredName", "declaredShortName"),
+    };
     if let Some(name) = declared_name(node) {
-        model.set(id, "declaredName", Value::String(name));
+        model.set(id, named, Value::String(name));
     }
     if let Some(visibility) = member_visibility(node)
+        // `private end [1] feature a;` says it of the end
+        .filter(|_| crossed.is_none())
         // `validateExposeVisibility` -- "an Expose always has protected
         // visibility", whether or not the source wrote one
         .or_else(|| kind.is_a(ElementKind::Expose).then_some(Vis::Protected))
@@ -230,7 +270,7 @@ fn build_node(
         }
     }
     if let Some(short) = declared_short_name(node) {
-        model.set(id, "declaredShortName", Value::String(short));
+        model.set(id, short_named, Value::String(short));
     }
     // The flags the notation writes as a keyword, and the standard
     // keeps as a property. Every one of these is a fact the source
@@ -238,7 +278,8 @@ fn build_node(
     // saying `false` -- `variation part def` interchanged as one that
     // is not a variation.
     for (keyword, flag) in KEYWORD_FLAGS {
-        if own_has(node, kind, keyword) && kind.feature(flag).is_some() {
+        let of_the_end = keyword == CONST_KW && crossed.is_some() && const_before_end(node);
+        if own_has(node, kind, keyword) && !of_the_end && kind.feature(flag).is_some() {
             model.set(id, flag, Value::Bool(true));
         }
     }
@@ -267,6 +308,15 @@ fn build_node(
             model.set(id, "portionKind", Value::EnumLit(portion));
             model.set(id, "isPortion", Value::Bool(true));
         }
+    }
+    // `individual part def P;` -- `OccurrenceDefinitionPrefix = ... (
+    // isIndividual ?= 'individual' ownedRelationship +=
+    // EmptyMultiplicityMember )? ...`: there is one of it at most, which a
+    // multiplicity of its own says
+    let individual = kind.is_a(ElementKind::OccurrenceDefinition) && has_token(node, INDIVIDUAL_KW);
+    let names_its_kind = !kind_keywords(node).is_empty();
+    if individual && names_its_kind {
+        empty_multiplicity(model, id);
     }
     // `validateConnectionDefinitionIsSufficient` -- "a
     // ConnectionDefinition is always sufficient": everything that
@@ -301,7 +351,7 @@ fn build_node(
     // an ordinary feature it happens to own. A cross feature is written
     // after the same keyword and is not itself an end: what the `end`
     // says is an end is the declaration that follows it.
-    if has_token(node, END_KW) && crossed.is_none() && kind.feature("isEnd").is_some() {
+    if scope_has(node, END_KW) && crossed.is_none() && kind.feature("isEnd").is_some() {
         model.set(id, "isEnd", Value::Bool(true));
     }
     // `part driver : Driver;` is something the owner is made of and
@@ -337,26 +387,6 @@ fn build_node(
             false => has_token(node, SyntaxKind::COMPOSITE_KW),
         };
         model.set(id, "isComposite", Value::Bool(composite));
-    }
-    // `port def P` defines two things. The standard has a
-    // `PortDefinition` own exactly one `ConjugatedPortDefinition`,
-    // named after it and related to it by a `PortConjugation`; the
-    // notation writes `port p : ~P` to type a port by that one, so it
-    // has to be an element of its own with that name rather than a
-    // spelling of `P`.
-    if kind == ElementKind::PortDefinition {
-        if let Some(name) = model.name(id).map(str::to_string) {
-            let conjugate = model.create(ElementKind::ConjugatedPortDefinition);
-            model.add_owned(id, conjugate);
-            model.set(conjugate, "declaredName", Value::String(format!("~{name}")));
-            let conjugation = model.create(ElementKind::PortConjugation);
-            model.add_owned(conjugate, conjugation);
-            model.set(conjugation, "conjugatedType", Value::Ref(conjugate));
-            model.set(conjugation, "originalType", Value::Ref(id));
-            // the same pair under the names a port conjugation states
-            // them by, which is what the constraints about one read
-            model.set(conjugation, "originalPortDefinition", Value::Ref(id));
-        }
     }
     if kind.is_a(ElementKind::Comment) {
         if let Some(body) = comment_body(node) {
@@ -455,6 +485,7 @@ fn build_node(
             hand(model, accepted);
             let trigger = model.create(ElementKind::AcceptActionUsage);
             model.add_owned(id, trigger);
+            is_part_of_its_transition(model, trigger);
             let payload = reify_accept_payload(model, node, trigger, built);
             let window = crate::clause(node, ACCEPT_KW).unwrap_or_else(|| node.text_range());
             reify_action_arguments(
@@ -596,6 +627,17 @@ fn build_node(
                 if crossed.as_ref().is_some_and(|it| *it == child) {
                     if let Some(end) = build_node(model, &child, owner, built) {
                         takes_the_cross_feature(model, end, id);
+                        // `EndFeaturePrefix = ( isConstant ?= 'const' {
+                        // isVariable = true } )? isEnd ?= 'end'`, behind the
+                        // `MemberPrefix` of what owns it
+                        if const_before_end(node) {
+                            for flag in ["isConstant", "isVariable"] {
+                                model.set(end, flag, Value::Bool(true));
+                            }
+                        }
+                        if let Some(visibility) = member_visibility(node) {
+                            model.set_member_visibility(end, visibility);
+                        }
                     }
                     continue;
                 }
@@ -615,7 +657,11 @@ fn build_node(
                 // state around it, and two transitions doing `action D`
                 // declared two members of one name there.
                 let effect = kind == ElementKind::TransitionUsage && declares_effect(&child);
-                let parent = if handed || effect || node.kind() != CONTROL_STMT {
+                // `then n2 references b;` names the end it runs to:
+                // `TargetSuccession = SourceEndMember 'then'
+                // ConnectorEndMember` (SysML 8.2.2.17.8)
+                let ends = kind.is_a(ElementKind::Connector) && is_only_an_end(&child);
+                let parent = if handed || effect || ends || node.kind() != CONTROL_STMT {
                     Some(id)
                 } else {
                     owner
@@ -649,7 +695,46 @@ fn build_node(
     if runs.is_none() {
         transition_succession(model, id);
     }
+    if kind == ElementKind::PortDefinition {
+        conjugated_port(model, id);
+    }
+    // `IndividualDefinition = ... 'individual' ... 'def' Definition
+    // ownedRelationship += EmptyMultiplicityMember`: `individual def P;`
+    // has it behind its body
+    if individual && !names_its_kind {
+        empty_multiplicity(model, id);
+    }
     Some(id)
+}
+
+/// `EmptyMultiplicity : Multiplicity = { }`, which
+/// `checkOccurrenceDefinitionMultiplicitySpecialization` has specialize
+/// `Base::zeroOrOne` (SysML 8.2.2.9.1, 8.3.9.3).
+fn empty_multiplicity(model: &mut Model, of: ElementId) {
+    let multiplicity = model.create(ElementKind::Multiplicity);
+    model.add_owned(of, multiplicity);
+}
+
+/// The conjugate a port definition defines beside itself.
+///
+/// `PortDefinition = DefinitionPrefix 'port' 'def' Definition
+/// ownedRelationship += ConjugatedPortDefinitionMember` (SysML 8.2.2.12):
+/// it owns exactly one, behind everything in its body, related to it by a
+/// `PortConjugation`. The notation writes `port p : ~P` to type a port by
+/// that one, so it answers to that name; it declares none.
+fn conjugated_port(model: &mut Model, port: ElementId) {
+    let conjugate = model.create(ElementKind::ConjugatedPortDefinition);
+    model.add_owned(port, conjugate);
+    if let Some(name) = model.name(port).map(|name| format!("~{name}")) {
+        model.call(conjugate, name);
+    }
+    let conjugation = model.create(ElementKind::PortConjugation);
+    model.add_owned(conjugate, conjugation);
+    model.set(conjugation, "conjugatedType", Value::Ref(conjugate));
+    model.set(conjugation, "originalType", Value::Ref(port));
+    // the same pair under the names a port conjugation states them by,
+    // which is what the constraints about one read
+    model.set(conjugation, "originalPortDefinition", Value::Ref(port));
 }
 
 /// The succession of a transition, between what it does and its body.
@@ -658,12 +743,11 @@ fn build_node(
 /// `Succession` of its own, which is what `validateTransitionUsageSuccession`
 /// asks for. `TransitionSuccessionMember : OwningMembership =
 /// ownedRelatedElement += TransitionSuccession`, so it is a member and no
-/// feature of the transition. The production names the metaclass
-/// `Succession`; the authors' own export of the library has the usage of it,
-/// as every other succession of SysML is one. Name resolution fills in the
-/// two ends.
+/// feature of the transition, and `TransitionSuccession : Succession` (SysML
+/// 8.2.2.18.3) is no usage, as `TransitionUsage::succession : Succession`
+/// has it. Name resolution fills in the two ends.
 fn transition_succession(model: &mut Model, transition: ElementId) -> ElementId {
-    let succession = model.create(ElementKind::SuccessionAsUsage);
+    let succession = model.create(ElementKind::Succession);
     model.add_owned(transition, succession);
     model.set_owning_member(succession);
     succession
@@ -949,6 +1033,15 @@ fn writes_an_end(node: &SyntaxNode) -> bool {
         && node
             .children()
             .any(|it| it.kind() == SyntaxKind::REFERENCES)
+        // `end [1] feature a references b;` has the count in the cross
+        // feature it is written behind
+        && crossed_by(node).is_none()
+}
+
+/// Whether an end is all a declaration is, `n references b`: a word of its
+/// own would make it a usage of some kind.
+fn is_only_an_end(node: &SyntaxNode) -> bool {
+    writes_an_end(node) && tokens(node).all(SyntaxKind::is_trivia)
 }
 
 /// Whether `node` declares one of the ends of the connector it is built
@@ -1089,6 +1182,13 @@ fn bound_expression(
         }
         _ => None,
     };
+    // `MultiplicityExpressionMember = ownedRelatedElement += (
+    // LiteralExpression | FeatureReferenceExpression )`: any literal
+    if let Some((_, literal)) = node.map(|it| (it, literal_value(it))) {
+        if literal.is_some_and(|(kind, _)| kind != ElementKind::LiteralInteger) {
+            return value_expression(model, range, node.expect("a literal has a node"), built);
+        }
+    }
     if let Some(expression) = node.filter(|_| single.is_none()) {
         if expression.descendants().any(|it| it.kind() == NAME_REF) {
             return value_expression(model, range, expression, built);
@@ -1148,7 +1248,11 @@ fn reify_feature_value(model: &mut Model, node: &SyntaxNode, owner: ElementId, b
         // initial has a feature whose value can change". `:=` gives a
         // starting value rather than the value, which is what makes it
         // one.
-        if model.kind(owner).feature("isVariable").is_some() {
+        //
+        // KerML has the word `var` for it, which the author writes; what a
+        // usage of SysML may vary in time follows from where it stands
+        // (`Usage::mayTimeVary`).
+        if model.kind(owner).is_a(ElementKind::Usage) {
             model.set(owner, "isVariable", Value::Bool(true));
         }
     }
@@ -1219,7 +1323,7 @@ fn value_expression(
         built.source.push((expression, written.clone()));
         built.expressions.push(expression);
         model.set(expression, "operator", Value::String(".".to_string()));
-        hands_over(model, expression, None, &first, Some("in"), built);
+        hands_over(model, expression, None, &first, built);
         chains_through(model, expression, steps);
         results_in(model, expression);
         represent_textually(model, expression, written.text().to_string().trim());
@@ -1247,8 +1351,18 @@ fn value_expression(
         // one place for the name it chains to.
         match &operator {
             None => {
-                let names_it = model.create(ElementKind::Membership);
+                // `a.f(x)` invokes the `f` of `a`: `InstantiatedTypeMember =
+                // memberElement = InstantiatedTypeReference |
+                // OwnedFeatureChainMember` (KerML 8.2.5.8.2), which owns the
+                // chain; its steps are named once they resolve
+                let names_it = model.create(match invokes_a_chain(written) {
+                    true => ElementKind::Feature,
+                    false => ElementKind::Membership,
+                });
                 model.add_owned(expression, names_it);
+                if model.kind(names_it) == ElementKind::Feature {
+                    model.set_owning_member(names_it);
+                }
             }
             Some(operator) => {
                 model.set(expression, "operator", Value::String(operator.clone()));
@@ -1267,7 +1381,10 @@ fn value_expression(
             ElementKind::ConstructorExpression => {
                 let result = results_in(model, expression);
                 for (named, operand) in operands(written) {
-                    hands_over(model, result, named, &operand, None, built);
+                    // `ArgumentList` here is that of a call: its members are
+                    // parameters, which the result of a constructor may own
+                    // (`validateParameterMembershipOwningType`)
+                    hands_over(model, result, named, &operand, built);
                 }
             }
             _ => {
@@ -1317,8 +1434,16 @@ fn value_expression(
                         model.set(value, "value", Value::Ref(inner));
                         continue;
                     }
+                    // `a and b` may not come to ask for `b`: what is handed
+                    // over is the expression, and not what it comes to
+                    if at > 0 && asks_only_if_it_must(written) {
+                        hands_over_unasked(model, expression, &operand, built);
+                        continue;
+                    }
                     match at < handed {
-                        true => hands_over(model, expression, named, &operand, Some("in"), built),
+                        true => {
+                            hands_over(model, expression, named, &operand, built);
+                        }
                         // `TypeReference : Feature = ownedRelationship +=
                         // ReferenceTyping`: the type is named by typing a
                         // feature with it, which is a parameter of a test
@@ -1332,17 +1457,9 @@ fn value_expression(
                                 false => {
                                     let asked = model.create(ElementKind::Feature);
                                     model.add_owned(expression, asked);
-                                    // The grammar has a parameter in `all T`
-                                    // too, and `BaseFunctions::'all'` takes
-                                    // none: what is handed over has to
-                                    // redefine one, so the type is a member
-                                    // and no feature of the expression
-                                    match has_token(written, SyntaxKind::ALL_KW) {
-                                        true => model.set_owning_member(asked),
-                                        false => {
-                                            model.set(asked, "direction", Value::EnumLit("in"));
-                                        }
-                                    }
+                                    // `TypeReferenceMember :
+                                    // ParameterMembership`, of `all T` too
+                                    hand(model, asked);
                                     asked
                                 }
                             };
@@ -1362,6 +1479,13 @@ fn value_expression(
                     model.add_owned(expression, chains_to);
                     built.source.push((chains_to, written.clone()));
                     built.expressions.push(chains_to);
+                }
+                // `FunctionOperationExpression : InvocationExpression =
+                // PrimaryArgumentMember '->' InstantiatedTypeMember ...`
+                // writes what is handed over before what is invoked
+                if written.kind() == SyntaxKind::ARROW_EXPR && operator.is_none() {
+                    let first = model.owned(expression).get(1).copied();
+                    model.order_owned(expression, |it| Some(it) != first);
                 }
                 if !comes_to {
                     results_in(model, expression);
@@ -1404,7 +1528,13 @@ fn value_expression(
                 build_node(model, &member, Some(expression), built);
                 continue;
             };
-            let parameter = model.create(ElementKind::Feature);
+            // `in x : T;` in the braces is a member like any other of a
+            // body: a usage in SysML, whose `ExpressionBody` is that of a
+            // calculation, and a feature in KerML
+            let parameter = model.create(match built.dialect {
+                sysml_syntax::Dialect::KerML => ElementKind::Feature,
+                sysml_syntax::Dialect::SysML => ElementKind::ReferenceUsage,
+            });
             model.add_owned(expression, parameter);
             model.set(parameter, "declaredName", Value::String(name));
             model.set(parameter, "direction", Value::EnumLit(direction));
@@ -1435,7 +1565,7 @@ fn sequence_expression(
     built.source.push((expression, written.clone()));
     built.expressions.push(expression);
     model.set(expression, "operator", Value::String(",".to_string()));
-    hands_over(model, expression, None, &items[0], Some("in"), built);
+    hands_over(model, expression, None, &items[0], built);
     hands_over_sequence(model, expression, written, &items[1..], built);
     results_in(model, expression);
     represent_textually(model, expression, written.text().to_string().trim());
@@ -1455,7 +1585,7 @@ fn hands_over_sequence(
 ) {
     let parameter = model.create(ElementKind::Feature);
     model.add_owned(expression, parameter);
-    model.set(parameter, "direction", Value::EnumLit("in"));
+    hand(model, parameter);
     let value = model.create(ElementKind::FeatureValue);
     model.add_owned(parameter, value);
     model.set(value, "featureWithValue", Value::Ref(parameter));
@@ -1464,6 +1594,25 @@ fn hands_over_sequence(
         more => sequence_expression(model, value, written, more, built),
     };
     model.set(value, "value", Value::Ref(handed));
+}
+
+/// Whether what is invoked, or constructed, is written with a path: `a.f()`,
+/// `new a.f()`.
+fn invokes_a_chain(written: &SyntaxNode) -> bool {
+    let of = |node: &SyntaxNode| {
+        node.children()
+            .find(|it| !it.kind().is_trivia() && it.kind() != SyntaxKind::ARG_LIST)
+    };
+    let callee = of(written).filter(|_| written.kind() == SyntaxKind::CALL_EXPR);
+    let callee = match callee {
+        Some(it) if it.kind() == SyntaxKind::UNARY_EXPR => of(&it),
+        it => it,
+    };
+    callee.is_some_and(|it| match it.kind() {
+        SyntaxKind::PATH_EXPR => sysml_syntax::is_name_chain(&it),
+        SyntaxKind::QUALIFIED_NAME => has_token(&it, SyntaxKind::DOT),
+        _ => false,
+    })
 }
 
 /// Which kind of invocation an expression is written as, and the
@@ -1620,7 +1769,6 @@ fn hands_over(
     expression: ElementId,
     named: Option<SyntaxNode>,
     operand: &SyntaxNode,
-    direction: Option<&'static str>,
     built: &mut Built,
 ) {
     let parameter = model.create(ElementKind::Feature);
@@ -1630,14 +1778,46 @@ fn hands_over(
     if let Some(named) = named {
         built.source.push((parameter, named));
     }
-    if let Some(direction) = direction {
-        model.set(parameter, "direction", Value::EnumLit(direction));
-    }
+    hand(model, parameter);
     let value = model.create(ElementKind::FeatureValue);
     model.add_owned(parameter, value);
     model.set(value, "featureWithValue", Value::Ref(parameter));
     let inner = value_expression(model, value, operand, built);
     model.set(value, "value", Value::Ref(inner));
+}
+
+/// Whether what an operator is handed after its first operand may never be
+/// asked for: the branches of an `if`, and the second operand of
+/// `ConditionalBinaryOperator = '??' | 'or' | 'and' | 'implies'` (KerML
+/// 8.2.5.8.1). The functions of `ControlFunctions` declare it `in expr`.
+fn asks_only_if_it_must(written: &SyntaxNode) -> bool {
+    match written.kind() {
+        SyntaxKind::COND_EXPR => true,
+        SyntaxKind::BINARY_EXPR => written
+            .children_with_tokens()
+            .filter_map(sysml_syntax::SyntaxElement::into_token)
+            .any(|token| matches!(token.text(), "and" | "or" | "implies" | "??")),
+        _ => false,
+    }
+}
+
+/// Hand over an operand that may not be asked for: `ArgumentExpressionValue
+/// : FeatureValue = value = OwnedExpressionReference`, a reference to the
+/// expression, which it owns as a feature (`OwnedExpressionMember :
+/// FeatureMembership`).
+fn hands_over_unasked(
+    model: &mut Model,
+    expression: ElementId,
+    operand: &SyntaxNode,
+    built: &mut Built,
+) {
+    let value = argument(model, expression);
+    let reference = model.create(ElementKind::FeatureReferenceExpression);
+    model.add_owned(value, reference);
+    model.set(value, "value", Value::Ref(reference));
+    let referred = value_expression(model, reference, operand, built);
+    model.set(reference, "referent", Value::Ref(referred));
+    results_in(model, reference);
 }
 
 /// Whether an expression is a cast, `x as T` or `x meta T`: what it comes
@@ -1666,7 +1846,7 @@ fn asks_of_an_element(written: &SyntaxNode) -> bool {
 fn argument(model: &mut Model, expression: ElementId) -> ElementId {
     let parameter = model.create(ElementKind::Feature);
     model.add_owned(expression, parameter);
-    model.set(parameter, "direction", Value::EnumLit("in"));
+    hand(model, parameter);
     let value = model.create(ElementKind::FeatureValue);
     model.add_owned(parameter, value);
     model.set(value, "featureWithValue", Value::Ref(parameter));
@@ -1874,10 +2054,10 @@ fn filter_package(
     model.add_owned(import, package);
     let named = model.create(filter_package_import_kind(node));
     model.add_owned(package, named);
-    // `FilterPackageImport : Import = ImportDeclaration { visibility =
-    // 'public' }` -- what the package imports is what it shows -- and
-    // `import all A::*[@X]` still brings in what `A` keeps to itself
-    model.set_member_visibility(named, Vis::Public);
+    // `FilterPackage : Package = ownedRelationship += ImportDeclaration (
+    // ownedRelationship += FilterPackageMember )+` (KerML 8.2.3.4.2) says no
+    // visibility of either. `import all A::*[@X]` still brings in what `A`
+    // keeps to itself
     model.set(named, "isImportAll", Value::Bool(everything));
     // the text names what the package imports, and the import written
     // around it is reached through the package it owns
@@ -1889,12 +2069,9 @@ fn filter_package(
         .filter(|child| child.kind() == SyntaxKind::FILTER)
     {
         // `FilterPackageMember : ElementFilterMembership = '['
-        // ownedRelatedElement += OwnedExpression ']'`, private as the
-        // pilot implementation has it: a condition is what the package
-        // filters by, not a member it shows
+        // ownedRelatedElement += OwnedExpression ']'`
         let membership = model.create(ElementKind::ElementFilterMembership);
         model.add_owned(package, membership);
-        model.set_member_visibility(membership, Vis::Private);
         let Some(written) = filter.children().next() else {
             continue;
         };
@@ -1992,6 +2169,13 @@ fn reify_action_arguments(
         ElementKind::AssignmentActionUsage => &[None, Some(SyntaxKind::COLON_EQ)],
         _ => return,
     };
+    // `TerminateNode = ... 'terminate' ( ownedRelationship +=
+    // NodeParameterMember )?`: one that names nothing is handed nothing
+    if kind == ElementKind::TerminateActionUsage
+        && operand_after_in(node, SyntaxKind::TERMINATE_KW, window).is_none()
+    {
+        return;
+    }
     let mut waits_through = None;
     for (at, slot) in slots.iter().enumerate() {
         // the payload the `accept` clause named is that first parameter
@@ -2101,15 +2285,14 @@ fn reify_trigger(
     model.add_owned(membership, trigger);
     built.source.push((trigger, written.clone()));
     built.expressions.push(trigger);
-    // first, because `instantiatedType()` reads the first membership
-    // that is not a feature's; which function it names is worked out
-    // from the kind once the library is there to look in
-    let names_it = model.create(ElementKind::Membership);
-    model.add_owned(trigger, names_it);
+    // `TriggerExpression : TriggerInvocationExpression = kind = ( 'at' |
+    // 'after' ) ownedRelationship += ArgumentMember | ...`: which function it
+    // invokes the kind says, and no membership names it
+    // (`TriggerInvocationExpression::instantiatedType()`)
     model.set(trigger, "kind", Value::EnumLit(kind));
     let argument = model.create(ElementKind::Feature);
     model.add_owned(trigger, argument);
-    model.set(argument, "direction", Value::EnumLit("in"));
+    hand(model, argument);
     let value = model.create(ElementKind::FeatureValue);
     model.add_owned(argument, value);
     model.set(value, "featureWithValue", Value::Ref(argument));
@@ -2241,9 +2424,13 @@ fn reify_condition(model: &mut Model, node: &SyntaxNode, id: ElementId, built: &
     }
     let mut started = false;
     let mut first = None;
+    // `in for n in xs`: before the `for`, `in` is the direction of the loop
+    let mut walks = false;
     for part in node.children_with_tokens() {
         if !started {
-            started = matches!(part.kind(), IN_KW | WHILE_KW | UNTIL_KW | LOOP_KW | IF_KW);
+            walks |= part.kind() == FOR_KW;
+            started = part.kind() == IN_KW && walks
+                || matches!(part.kind(), WHILE_KW | UNTIL_KW | LOOP_KW | IF_KW);
             continue;
         }
         match part.kind() {
@@ -2357,7 +2544,9 @@ fn expression_of(
 fn reify_loop_variable(model: &mut Model, node: &SyntaxNode, id: ElementId, built: &mut Built) {
     use SyntaxKind::*;
     let mut named = None;
-    for part in node.children_with_tokens() {
+    // what stands before `for` is the loop's own: its direction, its name
+    let parts = node.children_with_tokens();
+    for part in parts.skip_while(|it| it.kind() != FOR_KW) {
         match part.kind() {
             IN_KW => break,
             NAME | NAME_REF | QUALIFIED_NAME => {
@@ -2372,10 +2561,13 @@ fn reify_loop_variable(model: &mut Model, node: &SyntaxNode, id: ElementId, buil
             _ => {}
         }
     }
-    let Some(named) = named else { return };
+    // `ForVariableDeclaration : ReferenceUsage = UsageDeclaration`, which may
+    // say no name: the loop has a variable all the same
     let variable = model.create(ElementKind::ReferenceUsage);
     model.add_owned(id, variable);
-    model.set(variable, "declaredName", Value::String(named));
+    if let Some(named) = named {
+        model.set(variable, "declaredName", Value::String(named));
+    }
     counts_within(model, node, SyntaxKind::FOR_KW, variable, built);
 }
 
@@ -2402,11 +2594,16 @@ fn reify_effect(model: &mut Model, node: &SyntaxNode, transition: ElementId, bui
     if !after_do || node.children().any(|child| declares_effect(&child)) {
         return;
     }
-    // `do beep` performs the action it names: `TransitionPerformActionUsage
-    // : PerformActionUsage` (SysML 8.2.2.18.3). It declares no name; what
-    // it is called it is called after what it performs or redefines.
+    // `do beep` performs the action it names, and `do action : Beep` the one
+    // it declares: `TransitionPerformActionUsage : PerformActionUsage` (SysML
+    // 8.2.2.18.3). The first declares no name; what it is called it is called
+    // after what it performs or redefines.
     let performs = node_after(node, SyntaxKind::DO_KW)
-        .is_some_and(|it| matches!(it.kind(), SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR));
+        .is_some_and(|it| matches!(it.kind(), SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR))
+        || tokens(node)
+            .skip_while(|it| *it != SyntaxKind::DO_KW)
+            .nth(1)
+            .is_some_and(|it| it == SyntaxKind::ACTION_KW);
     let kind = match (sends, performs) {
         (true, _) => ElementKind::SendActionUsage,
         (false, true) => ElementKind::PerformActionUsage,
@@ -2414,12 +2611,33 @@ fn reify_effect(model: &mut Model, node: &SyntaxNode, transition: ElementId, bui
     };
     let effect = model.create(kind);
     model.add_owned(transition, effect);
+    is_part_of_its_transition(model, effect);
     model.set(transition, "effectAction", Value::RefList(vec![effect]));
     // `do send 1 to p` is a send action like any other, and
     // `validateSendActionParameters` counts the three parameters it is
     // handed whether the statement wrote a clause for each or not.
     let window = crate::clause(node, SyntaxKind::DO_KW).unwrap_or_else(|| node.text_range());
     reify_action_arguments(model, node, window, effect, kind, None, built);
+}
+
+/// The trigger and the effect of a transition are features of it, held by a
+/// `TransitionFeatureMembership`, and nothing says they only refer: "a usage
+/// that is not referential is composite" (SysML 7.6.3). An action that is
+/// performed is referential (`validateEventOccurrenceUsageIsReference`).
+fn is_part_of_its_transition(model: &mut Model, action: ElementId) {
+    let refers = model.kind(action).is_a(ElementKind::EventOccurrenceUsage);
+    model.set(action, "isComposite", Value::Bool(!refers));
+}
+
+/// The connector a usage is that names no kind, by the word it relates with.
+fn relates(node: &SyntaxNode) -> Option<ElementKind> {
+    connector_kind(node).or_else(|| {
+        let flows = has_token(node, SyntaxKind::FIRST_KW) && has_token(node, SyntaxKind::THEN_KW);
+        flows.then(|| match is_guarded_succession(node) {
+            true => ElementKind::TransitionUsage,
+            false => ElementKind::SuccessionAsUsage,
+        })
+    })
 }
 
 /// Whether a declaration written in a transition statement is the effect
@@ -2459,7 +2677,7 @@ fn control_kind(node: &SyntaxNode) -> Option<ElementKind> {
     // `then merge continue;` is written as one statement but declares the
     // node; the declaration is what the rest of the flow refers to, so it
     // wins over the succession the leading `then` would otherwise make.
-    if let Some(declaration) = tokens(node).find_map(control_node_kind) {
+    if let Some(declaration) = declared_node(node) {
         return Some(declaration);
     }
     // `accept Go then s2;` in a state body is a transition out of the state
@@ -2470,7 +2688,10 @@ fn control_kind(node: &SyntaxNode) -> Option<ElementKind> {
     // `if x then a;` after a decision node is the same shape. An `IfNode`
     // writes its branches in braces and no `then` at all, so the keyword is
     // what tells a branch of the flow from a structured node.
-    if is_target_transition(node) {
+    if is_target_transition(node)
+        || has_token(node, SyntaxKind::TRANSITION_KW)
+        || leaves_a_state(node)
+    {
         return Some(ElementKind::TransitionUsage);
     }
     // `then if monitor.charge < 100 { ... }` declares the branch as much
@@ -2566,7 +2787,7 @@ fn control_kind(node: &SyntaxNode) -> Option<ElementKind> {
         // a wrapper around a declaration. Without this the subaction of
         // every state written that way is dropped, body and all.
         let subaction = matches!(
-            tokens(node).next(),
+            leading(node),
             Some(SyntaxKind::ENTRY_KW | SyntaxKind::DO_KW | SyntaxKind::EXIT_KW)
         );
         let nests = node
@@ -2574,7 +2795,8 @@ fn control_kind(node: &SyntaxNode) -> Option<ElementKind> {
             .any(|child| matches!(child.kind(), SyntaxKind::DEFINITION | SyntaxKind::USAGE));
         let performs = node
             .children()
-            .any(|child| child.kind() == SyntaxKind::NAME_REF);
+            .any(|child| child.kind() == SyntaxKind::NAME_REF)
+            || has_token(node, SyntaxKind::ACTION_KW);
         if subaction && !nests {
             // `entry;` on its own still declares an action -- an empty
             // one -- and `entry; then off;` is a succession out of it.
@@ -2613,6 +2835,33 @@ fn is_target_transition(node: &SyntaxNode) -> bool {
         .any(|token| matches!(token, SyntaxKind::ACCEPT_KW | SyntaxKind::IF_KW))
         && has_token(node, SyntaxKind::THEN_KW)
         || is_guarded_succession(node)
+}
+
+/// Whether a bare `then b;` is a transition: in the body of a state, behind
+/// a state or an action. `StateBodyItem = ... BehaviorUsageMember (
+/// TargetTransitionUsageMember )* | EntryActionMember ( EntryTransitionMember
+/// )*` (SysML 8.2.2.18.1), and of these the second alone has a
+/// `TargetSuccession` for a `then` with nothing before it.
+fn leaves_a_state(node: &SyntaxNode) -> bool {
+    use SyntaxKind::*;
+    if leading(node) != Some(THEN_KW) || steps_into(node).is_some() {
+        return false;
+    }
+    let of_a_state = node
+        .parent()
+        .filter(|it| it.kind() == BODY)
+        .and_then(|it| it.parent())
+        .is_some_and(|it| kind_keywords(&it).first() == Some(&STATE_KW));
+    let mut before = std::iter::successors(node.prev_sibling(), |it| it.prev_sibling());
+    of_a_state
+        && before
+            .find(|it| {
+                matches!(it.kind(), DEFINITION | USAGE)
+                    || it.kind() == CONTROL_STMT
+                        && (steps_into(it).is_some()
+                            || matches!(leading(it), Some(ENTRY_KW | DO_KW | EXIT_KW)))
+            })
+            .is_some_and(|it| it.kind() == USAGE || steps_into(&it).is_some())
 }
 
 /// Whether a `first a if g then b` -- with or without `succession S` in
@@ -2737,6 +2986,16 @@ pub const BUILT_FLAGS: [&str; 14] = [
 /// `then action b;` nests a `USAGE` the builder already descends into, but
 /// `then merge continue;` and `then message m2 of T;` are parsed flat, so
 /// the declaration only survives if this statement becomes it.
+fn declared_node(node: &SyntaxNode) -> Option<ElementKind> {
+    // `timeslice fork f;` is a fork: the portion is of its prefix
+    let of = tokens(node).find(|token| token.is_control_node_kw());
+    match of {
+        Some(token) => control_node_kind(token),
+        None => tokens(node).find_map(control_node_kind),
+    }
+}
+
+/// What a word of a control statement declares; see [`declared_node`].
 fn control_node_kind(token: SyntaxKind) -> Option<ElementKind> {
     match token {
         SyntaxKind::MERGE_KW => Some(ElementKind::MergeNode),
@@ -2935,7 +3194,12 @@ fn usage_kind(
             // 'individual' ...` the same way. Only where there is no kind
             // keyword: `individual part x : X;` is a part that is one
             // individual, and it says so before it says `part`.
-            SNAPSHOT_KW | TIMESLICE_KW | INDIVIDUAL_KW if kws.is_empty() => Some("OccurrenceUsage"),
+            SNAPSHOT_KW | TIMESLICE_KW | INDIVIDUAL_KW
+                if kws.is_empty()
+                    && !tokens(node).any(|it| it.is_control_node_kw() || hands_a_body(it)) =>
+            {
+                Some("OccurrenceUsage")
+            }
             OBJECTIVE_KW => Some("RequirementUsage"),
             // `RequirementConstraintUsage : ConstraintUsage`,
             // `FramedConcernUsage : ConcernUsage` and
@@ -2986,6 +3250,16 @@ fn usage_kind(
         Some(ATTRIBUTE_KW) => "AttributeUsage",
         Some(PORT_KW) => "PortUsage",
         Some(ITEM_KW) => "ItemUsage",
+        // `entry action a : T;` and the `do action b` of a transition
+        // perform what they declare: `StatePerformActionUsage :
+        // PerformActionUsage = PerformActionUsageDeclaration ActionBody`
+        // (SysML 8.2.2.18.1) and `TransitionPerformActionUsage` (8.2.2.18.3)
+        Some(ACTION_KW)
+            if declares_effect(node)
+                || matches!(member_role(node), Some(Role::Entry | Role::Do | Role::Exit)) =>
+        {
+            "PerformActionUsage"
+        }
         Some(ACTION_KW) => "ActionUsage",
         Some(CALC_KW) => "CalculationUsage",
         Some(STATE_KW) => "StateUsage",
@@ -3049,6 +3323,44 @@ fn usage_kind(
         // into a KerML file makes every such declaration referential
         // whatever it says.
         _ if dialect == sysml_syntax::Dialect::KerML => "Feature",
+        // `interface connect a ::> x.p to ...` declares the ports it runs
+        // between: `InterfaceEnd : PortUsage` (SysML 8.2.2.14.2)
+        _ if is_connector_end(node)
+            && owner.is_some_and(|owner| model.kind(owner).is_a(ElementKind::InterfaceUsage)) =>
+        {
+            "PortUsage"
+        }
+        // `UsagePrefix 'bind' ...`, `OccurrenceUsagePrefix 'connect' ...`:
+        // the word that relates says the kind where no other does, whatever
+        // stands before it (`abstract first a then b;`)
+        _ if !is_prefix_wrapper(node) && relates(node).is_some() => {
+            return relates(node).unwrap_or(ElementKind::Usage);
+        }
+        // `ControlNodePrefix 'merge' UsageDeclaration ...` (SysML 8.2.2.17.3)
+        _ if declared_node(node).is_some() => {
+            return declared_node(node).unwrap_or(ElementKind::Usage);
+        }
+        // `DefaultInterfaceEnd : PortUsage = isEnd ?= 'end' Usage` (SysML
+        // 8.2.2.14.1), in the body of either
+        _ if has_token(node, END_KW)
+            && !has_token(node, REF_KW)
+            && owner.is_some_and(|owner| {
+                let of = model.kind(owner);
+                of.is_a(ElementKind::InterfaceUsage) || of.is_a(ElementKind::InterfaceDefinition)
+            }) =>
+        {
+            "PortUsage"
+        }
+        // `ExtendedUsage : Usage = UnextendedUsagePrefix
+        // UsageExtensionKeyword+ Usage` (SysML 8.2.2.27): `#cause a;` is a
+        // usage of no kind, also behind a `ref`. What has a role is of the
+        // kind of its role (`SubjectUsage : ReferenceUsage = 'subject'
+        // UsageExtensionKeyword* Usage`).
+        _ if member_role(node).is_none()
+            && node.children().any(|it| it.kind() == PREFIX_METADATA) =>
+        {
+            "Usage"
+        }
         // A usage that names no kind is a reference: `ref x;` spells it
         // out, and `subject s;` or a bare `x : T;` mean the same thing.
         _ => "ReferenceUsage",
@@ -3096,7 +3408,12 @@ fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxKind> + '_ {
 /// The visibility written before a member, when the default was overridden.
 fn member_visibility(node: &SyntaxNode) -> Option<Vis> {
     use SyntaxKind::*;
-    with_wrapper(node).find_map(|scope| {
+    // `private exit action a;`: `ExitActionMember = MemberPrefix kind =
+    // 'exit' ownedRelatedElement += StateActionUsage` (SysML 8.2.2.18.1)
+    let subaction = node.parent().filter(|it| {
+        it.kind() == CONTROL_STMT && matches!(leading(it), Some(ENTRY_KW | DO_KW | EXIT_KW))
+    });
+    with_wrapper(node).chain(subaction).find_map(|scope| {
         tokens(&scope).find_map(|token| match token {
             PRIVATE_KW => Some(Vis::Private),
             PROTECTED_KW => Some(Vis::Protected),
@@ -3123,7 +3440,7 @@ fn member_role(node: &SyntaxNode) -> Option<Role> {
                 // says what a transition does, not what the state does
                 let leads = node.parent().is_none_or(|parent| {
                     parent.kind() != CONTROL_STMT
-                        || matches!(tokens(&parent).next(), Some(ENTRY_KW | DO_KW | EXIT_KW))
+                        || matches!(leading(&parent), Some(ENTRY_KW | DO_KW | EXIT_KW))
                 });
                 let role = match token.kind() {
                     ENTRY_KW => Some(Role::Entry),
@@ -3144,7 +3461,7 @@ fn member_role(node: &SyntaxNode) -> Option<Role> {
     // subaction it is when it leads: the `do` in `transition ... do send
     // x then b` says what that transition does on the way across.
     if node.kind() == CONTROL_STMT {
-        match tokens(node).next() {
+        match leading(node) {
             Some(ENTRY_KW) => return Some(Role::Entry),
             Some(DO_KW) => return Some(Role::Do),
             Some(EXIT_KW) => return Some(Role::Exit),
@@ -3206,11 +3523,16 @@ fn member_role(node: &SyntaxNode) -> Option<Role> {
 fn is_composite(node: &SyntaxNode, kind: ElementKind, owning: ElementKind) -> bool {
     if scope_has(node, SyntaxKind::REF_KW)
         || kind == ElementKind::ReferenceUsage
-        || has_token(node, SyntaxKind::END_KW)
+        || scope_has(node, SyntaxKind::END_KW)
         || declared_direction(node).is_some()
     {
         return false;
     }
+    is_part_of(kind, owning)
+}
+
+/// Whether a usage that says nothing about it is a part of what owns it.
+fn is_part_of(kind: ElementKind, owning: ElementKind) -> bool {
     // `validateAttributeUsageIsReference: isReference` -- "An
     // AttributeUsage is always referential", and the same of an
     // `EventOccurrenceUsage`. A value is not something its owner is made
@@ -3251,15 +3573,36 @@ fn is_composite(node: &SyntaxNode, kind: ElementKind, owning: ElementKind) -> bo
 /// `end inCart[0..1] item cart : Cart;` would otherwise leave `cart`
 /// composite for having been written as a usage.
 fn takes_the_cross_feature(model: &mut Model, end: ElementId, cross: ElementId) {
-    takes_the_end_role(model, end);
+    is_an_end(model, end);
     model.add_owned(end, cross);
+    // written, and so owned, before everything else (`FeaturePrefix =
+    // EndFeaturePrefix ( ownedRelationship += OwnedCrossFeatureMember )?`)
+    model.order_owned(end, |it| it != cross);
+}
+
+/// Whether a declaration is an end its connector writes, `a ::> x.p`, and
+/// not a member of its body.
+fn is_connector_end(node: &SyntaxNode) -> bool {
+    node.children()
+        .any(|it| it.kind() == SyntaxKind::REFERENCES)
+        && node
+            .parent()
+            .is_some_and(|it| it.kind() != SyntaxKind::BODY)
 }
 
 /// Say that a declaration is one of the ends its connector relates.
 ///
 /// `validateFeatureEndNotDerivedAbstractCompositeOrPortion` -- an end is
-/// what a link relates, not something its connector is made of.
+/// what a link relates, not something its connector is made of. The
+/// connector relates through it, so it owns it by an
+/// `EndFeatureMembership` (`ConnectorEndMember`).
 fn takes_the_end_role(model: &mut Model, end: ElementId) {
+    is_an_end(model, end);
+    model.set_member_role(end, Role::End);
+}
+
+/// Say that a declaration is an end, whatever owns it.
+fn is_an_end(model: &mut Model, end: ElementId) {
     if model.kind(end).feature("isEnd").is_some() {
         model.set(end, "isEnd", Value::Bool(true));
     }
@@ -3281,8 +3624,40 @@ fn crossing_declaration(node: &SyntaxNode) -> Option<SyntaxNode> {
     if node.kind() != SyntaxKind::USAGE || !has_token(node, SyntaxKind::END_KW) {
         return None;
     }
+    // `end action <n> if c { } else action { }`: what is handed to a node
+    // is no end, and neither is one a connector names (`end first n ::> a
+    // then b;`)
+    if tokens(node).any(|it| hands_a_body(it) || introduces_connector_end(it)) {
+        return None;
+    }
     node.children()
         .find(|it| matches!(it.kind(), SyntaxKind::DEFINITION | SyntaxKind::USAGE))
+}
+
+/// Whether what is declared behind a word is the body of an action node.
+fn hands_a_body(token: SyntaxKind) -> bool {
+    use SyntaxKind::*;
+    matches!(token, ELSE_KW | IF_KW | WHILE_KW | LOOP_KW | FOR_KW)
+}
+
+/// Whether a word between a cross feature and the declaration behind it is
+/// of that declaration: `end x [1] perform action a;`. No cross feature has
+/// one: `OwnedCrossFeature = BasicUsagePrefix UsageDeclaration` (SysML
+/// 8.2.2.6.2).
+fn is_of_the_end(token: SyntaxKind) -> bool {
+    use SyntaxKind::*;
+    matches!(
+        token,
+        PERFORM_KW
+            | EXHIBIT_KW
+            | INCLUDE_KW
+            | EVENT_KW
+            | ASSERT_KW
+            | SATISFY_KW
+            | SNAPSHOT_KW
+            | TIMESLICE_KW
+            | INDIVIDUAL_KW
+    )
 }
 
 /// Whether a node writes its flow in braces rather than in the
@@ -3314,7 +3689,8 @@ fn handed_body(kind: ElementKind, child: &SyntaxNode) -> bool {
 
 /// Make `parameter` one its node is handed: an input, held through a
 /// `ParameterMembership`, as every parameter the notation of an action
-/// node gives it is (SysML 8.2.2.17: `NodeParameterMember`,
+/// node gives it is, and every argument of an expression (SysML 8.2.2.17,
+/// KerML 8.2.5.8: `ArgumentMember`, `NodeParameterMember`,
 /// `EmptyParameterMember`, `ExpressionParameterMember`,
 /// `ActionBodyParameterMember`). One the source declares, `in x;`, is a
 /// member of the action like any other.
@@ -3346,14 +3722,22 @@ fn body_parameter(model: &mut Model, id: ElementId, body: &SyntaxNode) -> Option
 /// The direction a feature was declared with (`in`, `out`, `inout`).
 fn declared_direction(node: &SyntaxNode) -> Option<&'static str> {
     use SyntaxKind::*;
-    // `for i in xs { ... }` writes `in` to say what it iterates over, not
-    // which way anything is passed. A control statement declares no
-    // feature of its own, so it has no direction to read.
-    if node.kind() == CONTROL_STMT {
-        return None;
-    }
+    let is_control = node.kind() == CONTROL_STMT;
     with_wrapper(node).find_map(|scope| {
-        tokens(&scope).find_map(|token| match token {
+        // `for i in xs { ... }` writes `in` to say what it iterates over, not
+        // which way anything is passed, and `accept in x` what is accepted.
+        // `then in merge m;` says it of the node, before any other word:
+        // `ControlNodePrefix = RefPrefix ...` (SysML 8.2.2.17.3).
+        let before = tokens(&scope).take_while(|token| match is_control {
+            true => {
+                token.is_trivia()
+                    || token.is_visibility_kw()
+                    || token.is_modifier_kw()
+                    || *token == THEN_KW
+            }
+            false => *token != FOR_KW,
+        });
+        before.into_iter().find_map(|token| match token {
             INOUT_KW => Some("inout"),
             IN_KW => Some("in"),
             OUT_KW => Some("out"),
@@ -3397,8 +3781,10 @@ fn leading_keywords(node: &SyntaxNode) -> impl Iterator<Item = SyntaxKind> {
 ///
 /// `variant part optA;` and `in event occurrence ieo;` parse this way. The
 /// wrapper names nothing; what it says describes the declaration it wraps.
-/// A connector end really does own what it nests, so `end` is never a
-/// wrapper.
+/// A connector end really does own what it nests, so `end` is a wrapper only
+/// where a word follows that no cross feature has: `end event occurrence e;`
+/// is an end that is an event, and `end ref part p;` an end with a cross
+/// feature (`OwnedCrossFeature = BasicUsagePrefix UsageDeclaration`).
 ///
 /// Nor is a declaration that says anything of its own besides:
 /// `connection : C connect x references t.a to y references w.b;` is
@@ -3408,7 +3794,7 @@ fn leading_keywords(node: &SyntaxNode) -> impl Iterator<Item = SyntaxKind> {
 fn is_prefix_wrapper(node: &SyntaxNode) -> bool {
     use SyntaxKind::*;
     matches!(node.kind(), DEFINITION | USAGE)
-        && !has_token(node, END_KW)
+        && !writes_a_cross_feature(node)
         && declared_name(node).is_none()
         && node
             .children()
@@ -3417,9 +3803,42 @@ fn is_prefix_wrapper(node: &SyntaxNode) -> bool {
             .children()
             .all(|child| matches!(child.kind(), DEFINITION | USAGE | BODY | PREFIX_METADATA))
         && !tokens(node).any(|token| {
+            // `ref loop action a { }` hands the action to the loop
+            hands_a_body(token)
+                || matches!(
+                    token,
+                    CONNECT_KW | ALLOCATE_KW | BIND_KW | FROM_KW | TO_KW | FIRST_KW | THEN_KW
+                )
+        })
+}
+
+/// Whether the `const` of a statement stands before its `end`.
+fn const_before_end(node: &SyntaxNode) -> bool {
+    tokens(node)
+        .take_while(|token| *token != SyntaxKind::END_KW)
+        .any(|token| token == SyntaxKind::CONST_KW)
+}
+
+/// Whether an `end` is followed by a word of the prefix of a cross feature.
+fn writes_a_cross_feature(node: &SyntaxNode) -> bool {
+    use SyntaxKind::*;
+    tokens(node)
+        .skip_while(|token| *token != END_KW)
+        .any(|token| {
             matches!(
                 token,
-                CONNECT_KW | ALLOCATE_KW | BIND_KW | FROM_KW | TO_KW | FIRST_KW | THEN_KW
+                REF_KW
+                    | IN_KW
+                    | OUT_KW
+                    | INOUT_KW
+                    | ABSTRACT_KW
+                    | DERIVED_KW
+                    | VARIATION_KW
+                    | CONSTANT_KW
+                    | CONST_KW
+                    | VAR_KW
+                    | COMPOSITE_KW
+                    | PORTION_KW
             )
         })
 }
@@ -3428,28 +3847,72 @@ fn is_prefix_wrapper(node: &SyntaxNode) -> bool {
 /// (`variant part optA;` parses as a wrapper around `part optA`), the
 /// wrapper too -- the keywords that describe the member sit on it.
 fn with_wrapper(node: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
-    let wrapper = node.parent().filter(is_prefix_wrapper);
-    std::iter::once(node.clone()).chain(wrapper)
+    let wrapper = node
+        .parent()
+        .filter(|it| is_prefix_wrapper(it) || steps_into(it).is_some_and(|step| step == *node));
+    let own = steps_into(node).is_none().then(|| node.clone());
+    own.into_iter().chain(wrapper)
+}
+
+/// The step a `then` declares behind it. What is written between the two is
+/// the step's: `ActionBodyItem = ... ( ownedRelationship +=
+/// SourceSuccessionMember )? ownedRelationship += ActionBehaviorMember` and
+/// `SourceSuccession : SuccessionAsUsage = SourceEndMember` (SysML
+/// 8.2.2.17.1, 8.2.2.13.4), so that the succession says nothing but `then`,
+/// and `then private ref action a;` has a private `a` it refers to.
+fn steps_into(node: &SyntaxNode) -> Option<SyntaxNode> {
+    if node.kind() != SyntaxKind::CONTROL_STMT || leading(node) != Some(SyntaxKind::THEN_KW) {
+        return None;
+    }
+    let declares =
+        |it: &SyntaxNode| matches!(it.kind(), SyntaxKind::DEFINITION | SyntaxKind::USAGE);
+    node.children()
+        .find(declares)
+        .filter(|it| !is_only_an_end(it) && !tokens(node).any(hands_a_body))
 }
 
 /// Every keyword that describes this declaration, wherever it was
 /// written: on the declaration itself or on the wrapper around it.
 fn scope_tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxKind> {
-    with_wrapper(node)
+    let crosses = crossing_declaration(node).is_some();
+    let own = with_wrapper(node)
         .flat_map(|scope| tokens(&scope).collect::<Vec<_>>())
-        .collect::<Vec<_>>()
-        .into_iter()
+        .filter(move |token| !(crosses && is_of_the_end(*token)));
+    let before = crossed_by(node).into_iter();
+    let before = before.flat_map(|it| {
+        tokens(&it)
+            .filter(|it| is_of_the_end(*it))
+            .collect::<Vec<_>>()
+    });
+    before.chain(own).collect::<Vec<_>>().into_iter()
 }
 
 /// Whether one of those keywords is `kind`. Asked once per flag a
 /// keyword can set, of every declaration, so it reads the tokens where
 /// they are and gathers nothing.
 fn scope_has(node: &SyntaxNode, kind: SyntaxKind) -> bool {
+    if is_of_the_end(kind) {
+        return scope_tokens(node).any(|it| it == kind);
+    }
     with_wrapper(node).any(|scope| has_token(&scope, kind))
+}
+
+/// The cross feature a declaration is written behind.
+fn crossed_by(node: &SyntaxNode) -> Option<SyntaxNode> {
+    let before = node.parent()?;
+    let crossed = crossing_declaration(&before)?;
+    (crossed == *node).then_some(before)
 }
 
 fn kind_keywords(node: &SyntaxNode) -> Vec<SyntaxKind> {
     tokens(node).filter(|k| k.is_def_kind_kw()).collect()
+}
+
+/// The word a statement begins with, behind a visibility: `private entry;`
+/// is the entry of its state as `entry;` is (`EntryActionMember =
+/// MemberPrefix kind = 'entry' ...`).
+fn leading(node: &SyntaxNode) -> Option<SyntaxKind> {
+    tokens(node).find(|token| !token.is_visibility_kw() && !token.is_trivia())
 }
 
 fn has_token(node: &SyntaxNode, kind: SyntaxKind) -> bool {
@@ -3464,7 +3927,7 @@ fn declared_name(node: &SyntaxNode) -> Option<String> {
     // `from`, so what follows the keyword without one is the end the
     // connector runs from. Read as a name, `Vehicle1` came to have two
     // members called `eng`, and the connector related one thing.
-    if names_an_end(node) {
+    if names_an_end(node) || names_its_source(node) {
         return None;
     }
     // `accept s : Sig;` and `for i in xs { ... }` declare a name, and it
@@ -3489,7 +3952,11 @@ fn declared_name(node: &SyntaxNode) -> Option<String> {
 /// a declaration and no ends at all, so the `to` and the `=` tell those
 /// apart.
 fn names_an_end(node: &SyntaxNode) -> bool {
-    has_token(node, SyntaxKind::CONNECTOR_KW)
+    // `message a to b;` runs from `a` as `connector a to b;` does
+    // (`MessageDeclaration = ... | MessageEventMember 'to'
+    // MessageEventMember`, SysML 8.2.2.16)
+    let runs = [SyntaxKind::CONNECTOR_KW, SyntaxKind::MESSAGE_KW];
+    runs.iter().any(|it| has_token(node, *it))
         && has_token(node, SyntaxKind::TO_KW)
         && !has_token(node, SyntaxKind::FROM_KW)
         // `InterfaceUsageDeclaration = UsageDeclaration ValuePart? (
@@ -3503,6 +3970,16 @@ fn names_an_end(node: &SyntaxNode) -> bool {
             && !has_token(node, SyntaxKind::BIND_KW)
             && !has_token(node, SyntaxKind::OF_KW)
             && node.children().any(|it| it.kind() == SyntaxKind::VALUE)
+}
+
+/// Whether what stands behind `transition` is the state it leaves:
+/// `TransitionUsage = 'transition' ( UsageDeclaration 'first' )?
+/// FeatureChainMember ...` (SysML 8.2.2.18.3) has a name only before a
+/// `first`.
+fn names_its_source(node: &SyntaxNode) -> bool {
+    has_token(node, SyntaxKind::TRANSITION_KW)
+        && has_token(node, SyntaxKind::THEN_KW)
+        && !has_token(node, SyntaxKind::FIRST_KW)
 }
 
 fn declared_short_name(node: &SyntaxNode) -> Option<String> {
@@ -4841,8 +5318,8 @@ mod tests {
                 (ElementKind::PerformActionUsage, Some(Role::Do)),
                 (ElementKind::PerformActionUsage, Some(Role::Exit)),
                 // an `exit` that declares an action rather than naming
-                // one keeps the declaration, and the role with it
-                (ElementKind::ActionUsage, Some(Role::Exit)),
+                // one performs what it declares, and keeps the role
+                (ElementKind::PerformActionUsage, Some(Role::Exit)),
             ]
         );
         // what a performed action's body declares is its own member, and
@@ -4960,6 +5437,31 @@ mod tests {
             crate::expression_text(&model, asked).as_deref(),
             Some("1..3")
         );
+    }
+
+    /// `ForLoopNode = ActionNodePrefix 'for' ...`, and the prefix may say
+    /// `in`: that one is the direction of the loop.
+    #[test]
+    fn a_loop_with_a_direction_asks_for_what_stands_behind_its_own_in() {
+        let (model, roots) = build_model(&sysml_syntax::parse(
+            "action def A {\n\tin for t in 1..3 { }\n\tin while 3 > 2 { }\n}\n",
+        ));
+        let [walks, asks] = model.owned(roots[0]) else {
+            panic!("two loops");
+        };
+        assert_eq!(
+            model.maybe(*walks, "direction").unwrap().as_str(),
+            Some("in")
+        );
+        let named = model.owned(*walks).iter();
+        assert_eq!(named.filter(|&&id| model.name(id) == Some("t")).count(), 1);
+        for (of, said) in [(walks, "1..3"), (asks, "3 > 2")] {
+            let asked = model.descendants(*of).into_iter();
+            let asked = asked
+                .filter(|&id| an_expression(&model, id))
+                .find_map(|id| crate::expression_text(&model, id));
+            assert_eq!(asked.as_deref(), Some(said));
+        }
     }
 
     #[test]
@@ -5300,7 +5802,8 @@ mod tests {
             assert_eq!(model.kind(*package), ElementKind::Package);
             let owned = model.owned(*package);
             assert_eq!(model.kind(owned[0]), named);
-            assert_eq!(model.member_visibility(owned[0]), Some(Vis::Public));
+            // `ImportDeclaration` says no visibility
+            assert_eq!(model.member_visibility(owned[0]), None);
             for &filter in &owned[1..] {
                 assert_eq!(model.kind(filter), ElementKind::ElementFilterMembership);
             }

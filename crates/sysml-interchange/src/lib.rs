@@ -538,8 +538,9 @@ const STORED_DERIVED: [&str; 18] = [
 /// subaction's and a requirement constraint's metaclass alone does not
 /// say which role it was: their `kind` does.
 fn folded_role(bridge: &Json) -> Option<Role> {
-    let roles: [(ElementKind, Role); 8] = [
+    let roles: [(ElementKind, Role); 9] = [
         (ElementKind::ParameterMembership, Role::Parameter),
+        (ElementKind::EndFeatureMembership, Role::End),
         (ElementKind::SubjectMembership, Role::Subject),
         (ElementKind::ActorMembership, Role::Actor),
         (ElementKind::StakeholderMembership, Role::Stakeholder),
@@ -890,7 +891,7 @@ fn owning_relationship(model: &Model, id: ElementId) -> Option<Owning> {
     if bridged(model, id) {
         Some(Owning::Bridge)
     } else if model.kind(owner).is_a(ElementKind::Relationship)
-        && !only_a_relationship(model.kind(id))
+        && !is_owned_as_a_relationship(model, id)
     {
         Some(Owning::Related(owner))
     } else {
@@ -911,6 +912,27 @@ fn only_a_relationship(kind: ElementKind) -> bool {
         && !kind.is_a(ElementKind::Dependency)
 }
 
+/// Is this a relationship its owner owns as one of its relationships?
+///
+/// What a relationship says in its body it relates like anything else it
+/// owns there: `RelationshipOwnedElement = ownedRelatedElement +=
+/// OwnedRelatedElement | ownedRelationship += OwnedAnnotation` (KerML
+/// 8.2.3.1), and `alias A for B { subtype C specializes D; }` has a
+/// `NonFeatureElement` there which is a specialization.
+fn is_owned_as_a_relationship(model: &Model, id: ElementId) -> bool {
+    let kind = model.kind(id);
+    let in_a_body = model.owner(id).is_some_and(|owner| {
+        let owner = model.kind(owner);
+        owner.is_a(ElementKind::Relationship) && !owner.is_a(ElementKind::Namespace)
+    });
+    let stands_beside = [
+        ElementKind::Membership,
+        ElementKind::Import,
+        ElementKind::Annotation,
+    ];
+    only_a_relationship(kind) && (!in_a_body || stands_beside.iter().any(|it| kind.is_a(*it)))
+}
+
 /// The relationships an element owns, in order: those it holds as
 /// elements, and the memberships its members are owned through.
 fn relationships_of(model: &Model, id: ElementId) -> Vec<Subject> {
@@ -920,7 +942,7 @@ fn relationships_of(model: &Model, id: ElementId) -> Vec<Subject> {
             if bridged(model, child) {
                 Some(Subject::MembershipOf(child))
             } else {
-                only_a_relationship(model.kind(child)).then_some(Subject::Element(child))
+                is_owned_as_a_relationship(model, child).then_some(Subject::Element(child))
             }
         })
         .collect()
@@ -938,7 +960,7 @@ fn related_to(model: &Model, id: ElementId) -> Vec<ElementId> {
         .owned(id)
         .iter()
         .copied()
-        .filter(|&child| !bridged(model, child) && !only_a_relationship(model.kind(child)))
+        .filter(|&child| !bridged(model, child) && !is_owned_as_a_relationship(model, child))
         .collect()
 }
 
@@ -1534,6 +1556,15 @@ impl Writing<'_> {
                     .keyword()
                     .into(),
             ),
+            // and so do the memberships the model holds itself, an alias
+            // and a filter among them: `private alias Z for A;`
+            "visibility" if kind.is_a(ElementKind::Membership) => Some(
+                self.model
+                    .member_visibility(id)
+                    .unwrap_or(Vis::Public)
+                    .keyword()
+                    .into(),
+            ),
             // the specializations an element owns, by their metaclass
             "ownedSpecialization" if is_type => {
                 Some(self.owned_of_kind(id, ElementKind::Specialization))
@@ -1757,12 +1788,9 @@ impl Writing<'_> {
             "memberName" if kind == ElementKind::Membership => {
                 Some(self.model.name(id).map_or(Json::Null, Json::from))
             }
-            "memberShortName" if kind == ElementKind::Membership => Some(
-                self.model
-                    .get(id, "declaredShortName")
-                    .and_then(Value::as_str)
-                    .map_or(Json::Null, Json::from),
-            ),
+            "memberShortName" if kind == ElementKind::Membership => {
+                Some(self.model.own_short_name(id).map_or(Json::Null, Json::from))
+            }
             // a membership's member: for the owning kind, what it owns
             "memberElement" | "ownedMemberElement" if kind.is_a(ElementKind::OwningMembership) => {
                 Some(
@@ -2556,6 +2584,16 @@ fn read_elements(array: &[Element<'_>]) -> Result<(Model, Vec<ElementId>), Impor
         .copied()
         .filter(|id| model.owner(*id).is_none())
         .collect();
+    // what is called something without declaring it is called so here too
+    let ids: Vec<ElementId> = model.ids().collect();
+    for id in ids {
+        if model.kind(id) == ElementKind::ConjugatedPortDefinition && model.name(id).is_none() {
+            let original = model.owner(id).and_then(|it| model.name(it));
+            if let Some(name) = original.map(|it| format!("~{it}")) {
+                model.call(id, name);
+            }
+        }
+    }
     Ok((model, roots))
 }
 
@@ -3388,7 +3426,8 @@ mod tests {
              \tobjective obj1;\n}\n\
              action def A {\n\tin item x;\n\tout item y;\n\treturn z;\n}\n\
              part def Choice {\n\tvariant part optA;\n}\n\
-             connection def C {\n\tend a;\n\tend b;\n}\n",
+             connection def C {\n\tend a;\n\tend b;\n}\n\
+             part p;\npart q;\nconnection c connect lhs ::> p to rhs ::> q;\n",
         );
         let json = to_json(&model);
         let objects = json.as_array().unwrap();
@@ -3422,7 +3461,10 @@ mod tests {
         assert_eq!(membership_of("y"), "FeatureMembership");
         assert_eq!(membership_of("z"), "ReturnParameterMembership");
         assert_eq!(membership_of("optA"), "VariantMembership");
-        assert_eq!(membership_of("a"), "EndFeatureMembership");
+        // an `end` of a definition is a member like any other, and what a
+        // connector relates through is not
+        assert_eq!(membership_of("a"), "FeatureMembership");
+        assert_eq!(membership_of("lhs"), "EndFeatureMembership");
 
         // an actor is a part and an objective a requirement, per the spec
         let of = |name: &str| {
@@ -3921,7 +3963,10 @@ mod tests {
         let written = objects
             .iter()
             .find(|object| {
-                object["@type"] == "NamespaceImport" && object["visibility"] == "private"
+                object["@type"] == "NamespaceImport"
+                    && object["ownedRelatedElement"]
+                        .as_array()
+                        .is_some_and(|it| !it.is_empty())
             })
             .unwrap();
         let package = by_id(&written["importedNamespace"]);
@@ -3937,7 +3982,9 @@ mod tests {
             .map(by_id)
             .collect();
         assert_eq!(owned[0]["@type"], "NamespaceImport");
-        assert_eq!(owned[0]["visibility"], "public");
+        // no production says a visibility of it, and the metamodel has an
+        // import private
+        assert_eq!(owned[0]["visibility"], "private");
         assert_eq!(owned[0]["importedNamespace"]["@id"], lib["@id"]);
         assert_eq!(owned[1]["@type"], "ElementFilterMembership");
         assert_ne!(owned[1]["condition"], Json::Null);
@@ -4146,7 +4193,8 @@ mod tests {
             .iter()
             .find(|object| object["@type"] == "Membership")
             .expect("the alias was reified");
-        assert_eq!(alias["declaredName"], "Q");
+        // `memberName = NAME`: what it calls the member is no name of its own
+        assert_eq!(alias["declaredName"], Json::Null);
         assert_eq!(alias["memberName"], "Q");
         assert_eq!(alias["memberShortName"], Json::Null);
     }

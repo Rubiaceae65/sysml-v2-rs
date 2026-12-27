@@ -482,7 +482,7 @@ fn transitions_written_in_a_state_body_leave_from_it() {
          \tattribute def Go;\n\
          \tstate def M {\n\
          \t\tstate a { transition then b; }\n\
-         \t\tstate b { transition t accept Go then a; }\n\
+         \t\tstate b { transition t first b accept Go then a; }\n\
          \t\tstate c { transition first c; }\n\
          \t\tstate d { transition t2; }\n\
          \t}\n\

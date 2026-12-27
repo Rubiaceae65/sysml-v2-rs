@@ -453,13 +453,18 @@ fn an_accept_that_waits_invokes_the_trigger_its_keyword_names() {
         Some(&Value::EnumLit("when")),
         "the keyword says which"
     );
-    let names_it = model.owned(trigger)[0];
-    assert_eq!(model.kind(names_it), ElementKind::Membership);
-    let invoked = model
-        .get(names_it, "memberElement")
-        .and_then(Value::as_id)
-        .expect("the trigger names the function it invokes");
-    assert_eq!(ws.qualified_name_of(invoked), "Triggers::TriggerWhen");
+    // the kind says which function that is, and no membership names it
+    let argument = model.owned(trigger)[0];
+    assert_eq!(model.kind(argument), ElementKind::Feature);
+    let parameter = model
+        .owned(argument)
+        .iter()
+        .find_map(|&it| model.maybe(it, "redefinedFeature").and_then(Value::as_id))
+        .expect("the argument is one of the function the trigger invokes");
+    assert_eq!(
+        ws.qualified_name_of(parameter),
+        "Triggers::TriggerWhen::changeExpression"
+    );
     // and it hands the change expression over as its argument
     assert_eq!(
         ws.model()
@@ -751,7 +756,10 @@ fn an_effect_without_a_name_has_its_type() {
         })
         .collect();
     typed.sort_unstable();
-    assert_eq!(typed, [("ActionUsage", "D"), ("ReferenceUsage", "Go")]);
+    assert_eq!(
+        typed,
+        [("PerformActionUsage", "D"), ("ReferenceUsage", "Go")]
+    );
 }
 
 /// The library keeps the constraints of the standard it is part of: what
@@ -831,8 +839,8 @@ fn a_transition_owns_what_its_production_writes() {
             ReferenceUsage,
             AcceptActionUsage,
             LiteralBoolean,
-            ActionUsage,
-            SuccessionAsUsage,
+            PerformActionUsage,
+            Succession,
             ActionUsage
         ]
     );
