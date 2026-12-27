@@ -100,7 +100,7 @@ impl Workspace {
                     let (segments, range, uncounted) = match invoked_through_arrow(&node) {
                         // what `xs->f()` invokes is looked up with the
                         // names of the expression it is written in
-                        Some(named) => (vec![named], node.text_range(), None),
+                        Some(named) => (named, node.text_range(), None),
                         None => {
                             // `F(x)` writes `F` where the names of the
                             // expression are looked up already
@@ -878,28 +878,29 @@ impl Workspace {
             .filter(|arrow| !self.declared_in_a_body(file, arrow, expr))
             .collect();
         for arrow in arrows {
-            let Some(name) = arrow
-                .children_with_tokens()
-                .filter_map(|it| it.into_token())
-                .skip_while(|it| it.kind() != SyntaxKind::ARROW)
-                .find(|it| matches!(it.kind(), SyntaxKind::IDENT | SyntaxKind::UNRESTRICTED_NAME))
-            else {
+            let steps = arrow_steps(&arrow);
+            let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
                 continue;
             };
-            let spelled = sysml_syntax::unquote(name.text());
-            let range = name.text_range();
-            let found = match spelled.as_str() {
-                "select" | "collect" => {
-                    self.named_globally(&format!("ControlFunctions::{spelled}"))
+            let at: Vec<_> = steps.iter().map(|it| it.text_range()).collect();
+            let named = last.text_range();
+            let range = first.text_range().cover(named);
+            let spelled: Vec<String> = steps
+                .iter()
+                .map(|it| sysml_syntax::unquote(it.text()))
+                .collect();
+            let found = match spelled.as_slice() {
+                [only] if only == "select" || only == "collect" => {
+                    self.named_globally(&format!("ControlFunctions::{only}"))
                 }
-                _ => self.resolve_operand(owner, std::slice::from_ref(&spelled)),
+                _ => self.resolve_operand(owner, &spelled),
             };
             match found {
                 Some(target) => {
                     stats.resolved += 1;
-                    self.record(owner, file, range, range, &[range], target);
+                    self.record(owner, file, range, named, &at, target);
                 }
-                None => self.record_miss(file, range, &[spelled], stats),
+                None => self.record_miss(file, range, &spelled, stats),
             }
         }
     }

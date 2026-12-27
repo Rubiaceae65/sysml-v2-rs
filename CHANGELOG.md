@@ -10,6 +10,14 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### A path may stand behind `->`
+
+`sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
+
+`xs->ControlFunctions::reduce '+'` was refused. What an invocation
+instantiates is `[QualifiedName]` (KerML 8.2.5.8.2), behind an arrow as
+before a parenthesis; every step is looked up and told of.
+
 ### An element is of the metaclass its production makes, and has what is said of it
 
 `sysmlv2-model`, `sysmlv2-semantics`, `sysmlv2-interchange`, `sysmlv2-cli`,

@@ -313,24 +313,31 @@ pub(crate) fn evaluable_at_model_level(qualified: &str) -> Option<bool> {
         .map(|(.., evaluable)| *evaluable)
 }
 
-/// The name an invocation writes after an arrow.
+/// The name an invocation writes after an arrow, a segment for each step.
 ///
 /// `xs->minimize{ ... }` invokes `minimize` and hands it what stands in
 /// front of the arrow, so the name is a token of the expression rather
 /// than a node under it.
-pub(crate) fn invoked_through_arrow(node: &SyntaxNode) -> Option<String> {
+pub(crate) fn invoked_through_arrow(node: &SyntaxNode) -> Option<Vec<String>> {
     if node.kind() != SyntaxKind::ARROW_EXPR {
         return None;
     }
+    let steps = arrow_steps(node).into_iter();
+    let steps: Vec<String> = steps.map(|it| sysml_syntax::unquote(it.text())).collect();
+    (!steps.is_empty()).then_some(steps)
+}
+
+/// The names of the path behind an arrow.
+pub(crate) fn arrow_steps(node: &SyntaxNode) -> Vec<sysml_syntax::SyntaxToken> {
     node.children_with_tokens()
         .filter_map(|it| it.into_token())
-        .find(|token| {
+        .filter(|token| {
             matches!(
                 token.kind(),
                 SyntaxKind::IDENT | SyntaxKind::UNRESTRICTED_NAME
             )
         })
-        .map(|token| token.text().to_string())
+        .collect()
 }
 
 /// What a control node asks, or hands over, written as expressions.

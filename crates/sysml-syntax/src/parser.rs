@@ -2682,8 +2682,14 @@ impl Parser<'_> {
                 ARROW => {
                     self.start_node_at(cp, ARROW_EXPR);
                     self.bump();
+                    // `InstantiatedTypeReference : Type = [QualifiedName]`
+                    // (KerML 8.2.5.8.2): `xs->ControlFunctions::reduce '+'`
                     if self.at_name() {
                         self.bump();
+                        while self.at(COLON_COLON) && self.nth_is_name(1) {
+                            self.bump();
+                            self.bump();
+                        }
                     } else {
                         self.error("expected a function name after `->`");
                     }
