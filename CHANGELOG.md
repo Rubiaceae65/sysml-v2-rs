@@ -10,6 +10,32 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### Known: what the notations give and this does not read
+
+`sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
+
+**Read, and a name is lost without a word:**
+
+| text | what is lost | write |
+|---|---|---|
+| `end x perform action a;` | `x`, the name of the cross feature (SysML 8.2.2.6.2) | `end x [1] perform action a;`, with its count |
+| `then ref snapshot s : O;` | `s` | `then snapshot s : O;`, or the snapshot on its own and `then s;` |
+
+**Refused, though a production gives it:**
+
+| text | what is told | write |
+|---|---|---|
+| `if g then n references b;`, `else n references b;` | a connector relates two features | `if g then b;`, `else b;` |
+| `bind a = n references b;` | `n` resolves to nothing | `bind a = b;` |
+| `bind n references a = b;` | a binding is binary | `bind a = b;` |
+| `f(P::x = 1)` | expected `)` | `f(x = 1)` |
+| `a->p.f()`, a chain behind an arrow | `a::p::f` resolves to nothing | `p.f(a)` |
+| `= hastype T`, an operator without its first operand | expected the value | the operand before it |
+| `end x [1] first a then b;`, a cross feature before a word that relates | expected `;` or `{` | `end first a then b;`, without the cross feature |
+
+An end that names itself is read behind `first .. then`, a bare `then` and
+`connect .. to`.
+
 ### A path may stand behind `->`
 
 `sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
