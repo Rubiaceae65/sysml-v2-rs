@@ -93,3 +93,62 @@ fn a_chain_is_invoked_as_it_is_before_its_arguments() {
         }
     }
 }
+
+/// `select` and `collect` behind an arrow are functions as any other is
+/// (`FunctionOperationExpression : InvocationExpression`); the metaclasses of
+/// their own are written with a dot. The one in sight comes first, and the
+/// library's is found without an import.
+#[test]
+fn select_and_collect_are_named_as_any_function_is() {
+    let own = "package Own { function select { in x; return y; } }";
+    for (import, written, kind, function) in [
+        (
+            "",
+            "a->select { in x; x }",
+            K::InvocationExpression,
+            Some("ControlFunctions::select"),
+        ),
+        (
+            "",
+            "a->collect { in x; x }",
+            K::InvocationExpression,
+            Some("ControlFunctions::collect"),
+        ),
+        (
+            "import Own::*;",
+            "a->select { in x; x }",
+            K::InvocationExpression,
+            Some("Own::select"),
+        ),
+        ("", "a.?{ in x; x }", K::SelectExpression, None),
+        ("", "a.{ in x; x }", K::CollectExpression, None),
+    ] {
+        let mut ws = Workspace::new();
+        ws.load_dir(std::path::Path::new("../sysml-stdlib/library"))
+            .unwrap();
+        ws.add_file("own.kerml", own);
+        let text = format!("package P {{ {import} feature a; feature b = {written}; }}");
+        let file = ws.add_file("m.kerml", &text);
+        ws.resolve_all();
+        assert!(ws.unresolved().is_empty(), "{text}: {:?}", ws.unresolved());
+        let model = ws.model();
+        let b = model.ids().filter(|&it| model.name(it) == Some("b"));
+        let b = b.filter(|&it| ws.qualified_name_of(it) == "P::b").last();
+        let value = model.owned(b.unwrap()).iter().copied();
+        let value = value
+            .flat_map(|it| model.owned(it).to_vec())
+            .chain(model.owned(b.unwrap()).to_vec())
+            .find(|&it| model.kind(it) == kind);
+        let value = value.unwrap_or_else(|| panic!("{text}: no {kind:?}"));
+        let named = model.owned(value).iter().copied();
+        let named = named.filter(|&it| model.kind(it) == K::Membership);
+        let mut named = named.filter_map(|it| match model.maybe(it, "memberElement") {
+            Some(Value::Ref(it)) => Some(ws.qualified_name_of(*it)),
+            _ => None,
+        });
+        assert_eq!(named.next().as_deref(), function, "{text}");
+        let mut recorded = ws.references().iter().filter(|it| it.file == file);
+        let led = recorded.any(|it| Some(ws.qualified_name_of(it.target).as_str()) == function);
+        assert_eq!(led, function.is_some(), "{text}: the name leads elsewhere");
+    }
+}

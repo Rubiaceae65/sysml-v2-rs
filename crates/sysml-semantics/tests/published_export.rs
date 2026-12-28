@@ -76,12 +76,6 @@ const OTHERWISE: [(&str, &str, &str, usize, &str); 5] = [
     ),
 ];
 
-/// How often the export names `collect` or `select` where this model does not:
-/// `xs->collect { .. }` is an `InvocationExpression` by the grammar (KerML
-/// 8.2.5.8.2, `FunctionOperationExpression`) and is built as the
-/// `CollectExpression` that `xs.{ .. }` is. Ours to repair.
-const BEHIND_AN_ARROW: usize = 17;
-
 type Export<'a> = HashMap<&'a str, Node<'a, 'a>>;
 
 fn files(dir: &Path, found: &mut Vec<PathBuf>) {
@@ -232,7 +226,6 @@ fn the_libraries_name_what_the_published_export_says() {
     let (theirs, ours) = (exported(&root), ours(&root));
     let (mut same, mut wrong) = (0, Vec::new());
     let mut otherwise = [0; OTHERWISE.len()];
-    let mut arrows = 0;
     for (key, named) in &theirs {
         let mut left = ours.get(key).cloned().unwrap_or_default();
         let mut other: Vec<&str> = Vec::new();
@@ -258,13 +251,6 @@ fn the_libraries_name_what_the_published_export_says() {
                 .position(|it| it.0 == key.1 && it.1 == theirs);
             match known.filter(|&at| take(&|it| it == OTHERWISE[at].2).is_some()) {
                 Some(at) => otherwise[at] += 1,
-                None if matches!(
-                    theirs,
-                    "ControlFunctions::collect" | "ControlFunctions::select"
-                ) =>
-                {
-                    arrows += 1;
-                }
                 None => wrong.push(format!("{} in {}: `{theirs}`, and not ours", key.0, key.1)),
             }
         }
@@ -277,9 +263,6 @@ fn the_libraries_name_what_the_published_export_says() {
         "{same} the same, and:\n{}",
         wrong.join("\n")
     );
-    assert_eq!(
-        (otherwise, arrows),
-        (OTHERWISE.map(|it| it.3), BEHIND_AN_ARROW)
-    );
+    assert_eq!(otherwise, OTHERWISE.map(|it| it.3));
     assert!(same > 18_000, "{same} names compared");
 }

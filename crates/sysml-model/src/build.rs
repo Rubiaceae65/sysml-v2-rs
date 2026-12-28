@@ -1667,25 +1667,11 @@ fn invoked(written: &SyntaxNode) -> Option<(ElementKind, Option<String>)> {
         // `a.b` where `a` is not a name is a chain through what the
         // expression in front of it comes to
         PATH_EXPR => Some((ElementKind::FeatureChainExpression, Some(".".to_string()))),
-        ARROW_EXPR => {
-            let named = written
-                .children_with_tokens()
-                .filter_map(sysml_syntax::SyntaxElement::into_token)
-                .find(|token| matches!(token.kind(), IDENT | UNRESTRICTED_NAME))
-                .map(|token| token.text().to_string());
-            // a path is what it says, whatever its first name is
-            let named =
-                named.filter(|_| !has_token(written, COLON_COLON) && !has_token(written, DOT));
-            // `FunctionOperationExpression : InvocationExpression =
-            // PrimaryArgumentMember '->' InstantiatedTypeMember ...` --
-            // `xs->minimize{ ... }` invokes what it names, and only
-            // `select` and `collect` are operators of their own.
-            match named.as_deref() {
-                Some("select") => Some((ElementKind::SelectExpression, named)),
-                Some("collect") => Some((ElementKind::CollectExpression, named)),
-                _ => Some((ElementKind::InvocationExpression, None)),
-            }
-        }
+        // `FunctionOperationExpression : InvocationExpression =
+        // PrimaryArgumentMember '->' InstantiatedTypeMember ...` --
+        // `xs->select{ ... }` invokes what it names as `xs->minimize{ ... }`
+        // does; the metaclasses of their own are written with a dot.
+        ARROW_EXPR => Some((ElementKind::InvocationExpression, None)),
         // `new Foo(1)` constructs one; anything else with an argument
         // list invokes what is named in front of it
         // `MetadataAccessExpression = ElementReferenceMember '.'

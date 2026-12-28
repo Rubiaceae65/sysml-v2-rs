@@ -119,7 +119,12 @@ impl Workspace {
                     let said = invoked_by_name(&node)
                         .filter(|_| invoked_through_arrow(&node).is_none())
                         .and_then(|it| self.said_of(elem, &it)?.pop());
-                    let found = said.or_else(|| self.resolve_operand(elem, &segments));
+                    let arrow = node.kind() == SyntaxKind::ARROW_EXPR;
+                    let found = match said {
+                        Some(said) => Some(said),
+                        None if arrow => self.behind_an_arrow(elem, &segments),
+                        None => self.resolve_operand(elem, &segments),
+                    };
                     if let Some(callee) = uncounted.filter(|_| !segments.is_empty()) {
                         let file = self.file_of(elem);
                         match found {
@@ -889,8 +894,7 @@ impl Workspace {
         }
     }
     /// What `xs->f(...)` invokes, looked up where the expression is
-    /// written: `select` and `collect` are the library's own, and any
-    /// other name is a function in scope. Counted here rather than with
+    /// written ([`Self::behind_an_arrow`]). Counted here rather than with
     /// the expression the builder made, since some expressions -- what
     /// a function returns -- are kept as text.
     fn resolve_arrows(&mut self, owner: ElementId, expr: &SyntaxNode, stats: &mut ResolveStats) {
@@ -912,19 +916,26 @@ impl Workspace {
                 .iter()
                 .map(|it| sysml_syntax::unquote(it.text()))
                 .collect();
-            let found = match spelled.as_slice() {
-                [only] if only == "select" || only == "collect" => {
-                    self.named_globally(&format!("ControlFunctions::{only}"))
-                }
-                _ => self.resolve_operand(owner, &spelled),
-            };
-            match found {
+            match self.behind_an_arrow(owner, &spelled) {
                 Some(target) => {
                     stats.resolved += 1;
                     self.record(owner, file, range, named, &at, target);
                 }
                 None => self.record_miss(file, range, &spelled, stats),
             }
+        }
+    }
+    /// The function `xs->f(...)` names, looked up as any other name is
+    /// (`InstantiatedTypeMember`). `select` and `collect` are the library's
+    /// where nothing of that name is in sight: they are found without an
+    /// import, as the dot that stands for them is.
+    fn behind_an_arrow(&mut self, from: ElementId, spelled: &[String]) -> Option<ElementId> {
+        let found = self.resolve_operand(from, spelled);
+        match spelled {
+            [only] if found.is_none() && (only == "select" || only == "collect") => {
+                self.named_globally(&format!("ControlFunctions::{only}"))
+            }
+            _ => found,
         }
     }
     /// Whether `chain` is written in a member of a body expression, within

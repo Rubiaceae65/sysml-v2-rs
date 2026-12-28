@@ -321,7 +321,9 @@ const EXPRESSIONS: &str = "package K {
         attribute d = v @ Vehicle;
         attribute g = 2.5;
         attribute h = 1e3;
+        attribute i = xs.?{in x; x > 1};
         attribute j = xs->select {in x; x > 1};
+        attribute k = xs.{in x; x > 1};
         attribute m = (1 , (2, 3));
         attribute o = v.speed;
         attribute p = not flag;
@@ -349,7 +351,8 @@ fn an_expression_is_written_from_what_it_is_when_the_document_kept_no_text_of_it
             "attribute d = (v @ Vehicle);",
             "attribute g = 2.5;",
             "attribute h = 1000.0;",
-            "attribute j = (Vehicle::xs)->select { in x; (x > 1) };",
+            "attribute i = (Vehicle::xs).?{ in x; (x > 1) };",
+            "attribute k = (Vehicle::xs).{ in x; (x > 1) };",
             "attribute m = (1, 2, 3);",
             "attribute p = (not Vehicle::flag);",
             "attribute r = all Vehicle;",
@@ -360,6 +363,13 @@ fn an_expression_is_written_from_what_it_is_when_the_document_kept_no_text_of_it
             "attribute x = true;",
             "attribute z = null;",
         ],
+    );
+    // what `->` invokes is an element of the library, which the document
+    // does not carry: the value is left out, and that is said
+    assert!(sysml.contains("attribute j;"), "{sysml}");
+    assert_eq!(
+        read["unwritten"],
+        json!([{ "kind": "expression", "in": "j" }]),
     );
 }
 

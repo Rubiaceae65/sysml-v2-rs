@@ -2348,11 +2348,11 @@ impl Writer<'_> {
             }
             K::SelectExpression | K::CollectExpression => {
                 let [from, body]: [String; 2] = arguments()?.try_into().ok()?;
-                let word = match model.kind(expr) {
-                    K::SelectExpression => "select",
-                    _ => "collect",
+                let dot = match model.kind(expr) {
+                    K::SelectExpression => ".?",
+                    _ => ".",
                 };
-                Some(format!("({from})->{word} {body}"))
+                Some(format!("({from}){dot}{body}"))
             }
             K::IndexExpression => {
                 let [from, index]: [String; 2] = arguments()?.try_into().ok()?;

@@ -90,7 +90,7 @@ const DECLARATIONS: &str = "package P {
     import Q::*::**;
     part z[*];
     part m { metadata Safety about car; }
-    part sel { attribute items; attribute k = items->select {in i; i > 1}; attribute l = items->collect {in i; i * 2}; }
+    part sel { attribute items; attribute k = items.?{in i; i > 1}; attribute l = items.{in i; i * 2}; }
     part def Qty { attribute n; }
     part items : Qty;
     attribute f = (items).n;
