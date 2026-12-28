@@ -772,8 +772,18 @@ impl Workspace {
                 self.record_miss(file, range, &segments, stats);
                 continue;
             };
-            self.in_value = true;
-            match self.resolve_operand(from, &segments) {
+            // `member meta M` names an element, and by a `Membership` of the
+            // expression itself: its local namespace is that expression, so
+            // the feature that has the value comes first on the way out, with
+            // all it has from its type (KerML 8.2.3.5.2)
+            let found = match before_a_meta_cast(&chain) {
+                true => self.resolve_outward(from, &segments),
+                false => {
+                    self.in_value = true;
+                    self.resolve_operand(from, &segments)
+                }
+            };
+            match found {
                 Some(target) => {
                     stats.resolved += 1;
                     self.record(owner, file, range, name_range, &at, target);

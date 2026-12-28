@@ -87,6 +87,10 @@ and what the model has was held to it. What differed:
   8.3.3.1.10), and a name in a value may be that of the feature that has the
   value (8.2.3.5.4): in `part room : Room { ref part :>> bar = bar; }` it is
   the room's own.
+  A name before `meta` is looked up from the feature that has the value, with
+  what that has from its type (8.2.3.5.2): in `@M { who = member meta ..; }`
+  it may be a `member` of the metaclass `who` is of. A reference and the model
+  said two things of it.
   Two elements of the standard's libraries redefine by a name that is gone,
   `Occurrences::InsideOf::smallerSpace` (`redefines source`) and
   `Occurrences::InsideOf::largerSpace` (`redefines target`): their general

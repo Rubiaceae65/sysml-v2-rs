@@ -1189,3 +1189,13 @@ pub(crate) fn name_segments(qname: &SyntaxNode) -> Vec<String> {
         })
         .collect()
 }
+
+/// Whether a name stands in front of a `meta` or an `@@`, where it is the name
+/// of an element (`MetadataReference`, KerML 8.2.5.8.1).
+pub(crate) fn before_a_meta_cast(name: &SyntaxNode) -> bool {
+    std::iter::successors(name.next_sibling_or_token(), |it| {
+        it.next_sibling_or_token()
+    })
+    .find(|it| !it.kind().is_trivia())
+    .is_some_and(|it| matches!(it.kind(), SyntaxKind::META_KW | SyntaxKind::AT_AT))
+}

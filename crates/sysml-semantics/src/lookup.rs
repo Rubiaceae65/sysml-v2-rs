@@ -404,6 +404,29 @@ impl Workspace {
         }
         Some(current)
     }
+    /// As [`resolve_from`](Self::resolve_from) for a name written in an
+    /// element of `within`: `within` is the first namespace on the way out.
+    pub(crate) fn resolve_outward(
+        &mut self,
+        within: ElementId,
+        segments: &[String],
+    ) -> Option<ElementId> {
+        let (first, rest) = segments.split_first().filter(|it| !it.0.is_empty())?;
+        let outer = std::mem::replace(&mut self.origin, within);
+        let found = self.lookup(within, first, Reach::all(Access::Internal));
+        self.origin = outer;
+        let Some(mut current) = found else {
+            self.in_value = true;
+            return self.resolve_from(within, segments);
+        };
+        let mut walked = vec![current];
+        for segment in rest {
+            current = self.lookup(current, segment, Reach::all(Access::External))?;
+            walked.push(current);
+        }
+        self.chain = walked;
+        Some(current)
+    }
     fn resolve_first_segment(
         &mut self,
         elem: ElementId,
