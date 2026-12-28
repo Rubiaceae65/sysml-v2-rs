@@ -473,6 +473,20 @@ impl Workspace {
             unread: false,
         });
     }
+    /// What each name in `operand` was found to be, where all of them were
+    /// looked up already. The model says of a name what the lookup says: asked
+    /// again from the expression it is in, `num` in `attribute x : LengthValue =
+    /// num#(1);` came to the `num` of a `LengthValue`, and to that of the vector
+    /// where it was looked up.
+    pub(crate) fn said_of(&self, elem: ElementId, operand: &SyntaxNode) -> Option<Vec<ElementId>> {
+        let file = self.file_of(elem);
+        let names = operand_ranges(operand);
+        let found: Option<Vec<ElementId>> = names
+            .iter()
+            .map(|&range| self.said.get(&(file, range)).copied())
+            .collect();
+        found.filter(|it| !it.is_empty())
+    }
     /// Record a resolved reference, and with it every earlier segment of
     /// the qualified name that got there. `Classes::A` names the package
     /// as well as the class, and an editor renaming the package has to
@@ -508,6 +522,10 @@ impl Workspace {
             target,
             from,
         });
+        self.said.insert((file, name_range), target);
+        for (&range, &element) in at.iter().zip(walked.iter()) {
+            self.said.insert((file, range), element);
+        }
         // the last segment is the reference just recorded
         let earlier = walked.len().saturating_sub(1);
         for (&range, &element) in at.iter().zip(walked.iter()).take(earlier) {
@@ -859,13 +877,18 @@ impl Workspace {
                 .owner(owner)
                 .is_some_and(|it| self.model.kind(it) == ElementKind::ConstructorExpression)
     }
-    /// The connector/association owning the nearest enclosing `end` member,
-    /// if `elem` lives inside one.
+    /// The connector owning the nearest enclosing `end` member, if `elem`
+    /// lives inside one.
     fn end_context(&mut self, elem: ElementId) -> Option<ElementId> {
         let mut current = elem;
         loop {
             if self.is_end_member(current) {
-                return self.model.owner(current);
+                // "If ... its referencingFeature is an end Feature whose
+                // owningType is a Connector" (KerML 8.2.3.5.1): a name on an
+                // end of a definition is looked up as any other is, and
+                // reaches what the definition inherits
+                let of = self.model.owner(current)?;
+                return (self.model.kind(of).is_a(ElementKind::Connector)).then_some(of);
             }
             current = self.model.owner(current)?;
         }

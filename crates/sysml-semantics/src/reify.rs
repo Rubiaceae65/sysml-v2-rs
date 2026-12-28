@@ -13,8 +13,9 @@
 use sysml_model::{ElementId, ElementKind, Value};
 use sysml_syntax::{Dialect, SyntaxKind, SyntaxNode, TextRange, TextSize};
 
+use crate::lookup::Reach;
 use crate::syntax::*;
-use crate::{Reached, Reference, ResolveStats, Workspace};
+use crate::{Access, Reached, Reference, ResolveStats, Workspace};
 
 impl Workspace {
     /// Resolve the metadata definition an `@name { ... }` usage is typed
@@ -978,6 +979,13 @@ impl Workspace {
     pub(crate) fn feature_meant(&mut self, found: ElementId, name: Option<&str>) -> ElementId {
         if self.model.name(found) == name {
             return found;
+        }
+        // the `self` that type has: an action's is `Actions::Action::self`
+        if let Some(own) = name.filter(|&it| it == "self") {
+            let reach = Reach::all(Access::Inherited);
+            if let Some(own) = self.lookup(found, own, reach) {
+                return own;
+            }
         }
         let library = match name {
             Some("self") => self.named_globally("Base::Anything::self"),

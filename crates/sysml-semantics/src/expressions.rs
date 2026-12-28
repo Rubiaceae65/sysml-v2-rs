@@ -116,7 +116,10 @@ impl Workspace {
                             (segments, range, uncounted)
                         }
                     };
-                    let found = self.resolve_operand(elem, &segments);
+                    let said = invoked_by_name(&node)
+                        .filter(|_| invoked_through_arrow(&node).is_none())
+                        .and_then(|it| self.said_of(elem, &it)?.pop());
+                    let found = said.or_else(|| self.resolve_operand(elem, &segments));
                     if let Some(callee) = uncounted.filter(|_| !segments.is_empty()) {
                         let file = self.file_of(elem);
                         match found {
@@ -202,12 +205,10 @@ impl Workspace {
         if self.model.maybe(reference, "referent").is_some() {
             return;
         }
-        let segments = self
-            .source
-            .get(&reference)
-            .map(operand_segments)
-            .unwrap_or_default();
-        let Some(target) = self.resolve_operand(reference, &segments) else {
+        let written = self.source.get(&reference).cloned();
+        let segments = written.as_ref().map(operand_segments).unwrap_or_default();
+        let said = written.and_then(|it| self.said_of(reference, &it)?.pop());
+        let Some(target) = said.or_else(|| self.resolve_operand(reference, &segments)) else {
             return;
         };
         // `xs->reduce '+'` hands over an expression typed by the function
@@ -240,11 +241,16 @@ impl Workspace {
             return;
         };
         let (segments, steps) = (operand_segments(&node), operand_chain_steps(&node));
-        let Some(target) = self.resolve_operand(chain, &segments) else {
+        let said = self.said_of(chain, &node);
+        let target = said.as_ref().and_then(|it| it.last().copied());
+        let Some(target) = target.or_else(|| self.resolve_operand(chain, &segments)) else {
             return;
         };
         let target = self.feature_meant(target, segments.last().map(String::as_str));
-        let reached = self.chain_steps(chain, &segments, &steps);
+        let reached = match said.filter(|it| it.len() == segments.len()) {
+            Some(said) => steps.iter().map(|&depth| said[depth - 1]).collect(),
+            None => self.chain_steps(chain, &segments, &steps),
+        };
         self.leads_through(chain, &reached[1.min(reached.len())..], target);
         if let Some(result) = self.hands_back(chain) {
             self.reified(
@@ -284,7 +290,9 @@ impl Workspace {
     }
     /// The element a name in front of `meta` or `@@` is the name of.
     fn names_the_element(&mut self, access: ElementId, node: &SyntaxNode) {
-        let Some(target) = self.resolve_operand(access, &operand_segments(node)) else {
+        let said = self.said_of(access, node).and_then(|mut it| it.pop());
+        let Some(target) = said.or_else(|| self.resolve_operand(access, &operand_segments(node)))
+        else {
             return;
         };
         let owned = self.model.owned(access).iter().copied();

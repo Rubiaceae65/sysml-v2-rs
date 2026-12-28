@@ -492,6 +492,9 @@ pub struct Workspace {
     /// The names of something redefined that were found so: the file, where in
     /// it, and what they reach.
     beside_the_type: Vec<(usize, TextRange, ElementId)>,
+    /// What each name was found to be, by the file and where in it the name
+    /// stands; see `said_of`.
+    said: HashMap<(usize, TextRange), ElementId>,
     /// See [`Unresolved::past_itself`].
     past_itself: Option<ElementId>,
     /// The features of the standard's libraries that redefine by a name
@@ -612,6 +615,7 @@ impl Clone for Workspace {
             unresolved: self.unresolved.clone(),
             references: self.references.clone(),
             beside_the_type: self.beside_the_type.clone(),
+            said: self.said.clone(),
         }
     }
 }
@@ -679,6 +683,7 @@ impl Workspace {
             unresolved: Vec::new(),
             references: Vec::new(),
             beside_the_type: Vec::new(),
+            said: HashMap::new(),
         }
     }
 
