@@ -96,6 +96,9 @@ and what the model has was held to it. What differed:
   `Occurrences::InsideOf::largerSpace` (`redefines target`): their general
   `SpaceLink` has given both another name. They are read as `BinaryLink`'s;
   in any other text such a name is refused.
+- **Terminates in a state.** `then terminate;` in the body of a state runs
+  into the terminate, as `then action stop terminate;` did (SysML 7.18.3); it
+  was refused.
 - **Satisfy.** `assert satisfy requirement q : R by p;` is read, as SysML
   8.2.2.21.2 has it; it was refused at `requirement`, and read without
   `assert`.

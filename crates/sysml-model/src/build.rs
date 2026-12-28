@@ -2849,6 +2849,12 @@ fn leaves_a_state(node: &SyntaxNode) -> bool {
     if leading(node) != Some(THEN_KW) || steps_into(node).is_some() {
         return false;
     }
+    // `then terminate;` declares the action it runs into, as `then action b
+    // terminate;` does: a terminate stands in the body of a state (SysML
+    // 7.18.3), and is no name of one
+    if tokens(node).any(|token| token == TERMINATE_KW) {
+        return false;
+    }
     let of_a_state = node
         .parent()
         .filter(|it| it.kind() == BODY)
