@@ -204,40 +204,6 @@ impl Workspace {
                 push_supertype(&mut supers, elem, last);
             }
         }
-        // A relationship the standard implies is written into the model
-        // and nowhere else, so the source cannot answer for it -- an
-        // owned cross feature subsets the cross feature of the end its
-        // owner redefines, and nothing in the notation says so. See
-        // `imply_cross_subsettings`.
-        let implied: Vec<ElementId> = self
-            .model
-            .owned(elem)
-            .iter()
-            .copied()
-            .filter(|&owned| {
-                // and what a cast comes to is typed by the type it names,
-                // whose name stands in the expression and not here
-                self.model.kind(owned).is_a(ElementKind::Specialization)
-                    && (self.model.flag(owned, "isImplied") || self.types_named.contains_key(&elem))
-            })
-            .filter_map(|owned| {
-                // a specialization of any kind: a cast is typed by what
-                // it casts to, and a typing is a specialization like a
-                // subsetting is
-                [
-                    "redefinedFeature",
-                    "subsettedFeature",
-                    "type",
-                    "superclassifier",
-                    "general",
-                ]
-                .iter()
-                .find_map(|named| self.model.maybe(owned, named).and_then(Value::as_id))
-            })
-            .collect();
-        for target in implied {
-            push_supertype(&mut supers, elem, target);
-        }
         for of in self.portioned(elem) {
             push_supertype(&mut supers, elem, of);
         }
@@ -299,6 +265,44 @@ impl Workspace {
             for target in typed {
                 push_supertype(&mut supers, elem, target);
             }
+        }
+        // After what is written, which is read above where nothing else is known:
+        // an implied `Base::things` in front hid the type of what an accept
+        // waits for.
+        //
+        // A relationship the standard implies is written into the model
+        // and nowhere else, so the source cannot answer for it -- an
+        // owned cross feature subsets the cross feature of the end its
+        // owner redefines, and nothing in the notation says so. See
+        // `imply_cross_subsettings`.
+        let implied: Vec<ElementId> = self
+            .model
+            .owned(elem)
+            .iter()
+            .copied()
+            .filter(|&owned| {
+                // and what a cast comes to is typed by the type it names,
+                // whose name stands in the expression and not here
+                self.model.kind(owned).is_a(ElementKind::Specialization)
+                    && (self.model.flag(owned, "isImplied") || self.types_named.contains_key(&elem))
+            })
+            .filter_map(|owned| {
+                // a specialization of any kind: a cast is typed by what
+                // it casts to, and a typing is a specialization like a
+                // subsetting is
+                [
+                    "redefinedFeature",
+                    "subsettedFeature",
+                    "type",
+                    "superclassifier",
+                    "general",
+                ]
+                .iter()
+                .find_map(|named| self.model.maybe(owned, named).and_then(Value::as_id))
+            })
+            .collect();
+        for target in implied {
+            push_supertype(&mut supers, elem, target);
         }
         // A parameter of a behaviour or a step redefines the parameter at
         // the same position in each of its owner's supertypes --
