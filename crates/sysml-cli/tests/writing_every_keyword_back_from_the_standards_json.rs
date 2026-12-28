@@ -366,11 +366,12 @@ fn an_expression_is_written_from_what_it_is_when_the_document_kept_no_text_of_it
         ],
     );
     // what `->` invokes is an element of the library, which the document
-    // does not carry: the value is left out, and that is said
+    // does not carry, and so is what the import names: the two are left out,
+    // and that is said
     assert!(sysml.contains("attribute j;"), "{sysml}");
     assert_eq!(
         read["unwritten"],
-        json!([{ "kind": "expression", "in": "j" }]),
+        json!([{ "kind": "NamespaceImport", "in": "K" }, { "kind": "expression", "in": "j" }]),
     );
 }
 
