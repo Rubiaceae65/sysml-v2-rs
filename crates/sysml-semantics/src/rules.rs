@@ -874,6 +874,14 @@ impl Workspace {
                     })
                 });
             }
+            // "An AssignmentActionUsage must have an ownedMembership that is
+            // not an OwningMembership and whose memberElement is a Feature",
+            // and of `assign a.b.c := x` the grammar makes the member a chain
+            // the membership owns (`OwnedFeatureChainMember`): the standard
+            // against itself, and against its own example in 7.17.9
+            if rule.name == "validateAssignmentActionUsageReferent" {
+                about.retain(|&(_, elem, _)| !self.assigns_to_a_chain(elem));
+            }
             let about = about.into_iter().map(|(_, elem, it)| (elem, it));
             let mut asked = false;
             let mut unknown = None;
@@ -946,6 +954,20 @@ impl Workspace {
             }
         }
         checked
+    }
+
+    /// Whether what an assignment gives a value to is a path of more than one
+    /// step behind its target.
+    fn assigns_to_a_chain(&self, assignment: ElementId) -> bool {
+        let model = self.model();
+        model.owned(assignment).iter().any(|&it| {
+            let steps = model.owned(it).iter();
+            model.maybe(it, "direction").is_none()
+                && steps
+                    .filter(|&&step| model.kind(step) == ElementKind::FeatureChaining)
+                    .count()
+                    > 1
+        })
     }
 
     /// `validateNamespaceDistinguishibility` of one namespace: "All
@@ -4319,6 +4341,31 @@ mod tests {
                 .contains(&"validateAssignmentActionUsageReferent"),
             "{checked:?}"
         );
+    }
+
+    /// What the grammar owns is what the constraint refuses: it is not asked of
+    /// a chain, and is of everything else.
+    #[test]
+    fn a_path_may_be_assigned_to() {
+        for (assigned, asked) in [("s.v.p", false), ("s.p", true)] {
+            let mut ws = Workspace::new();
+            let file = ws.add_file(
+                "test.sysml",
+                &format!(
+                    "part def V {{ attribute p; }} part def S {{ part v : V; attribute p; }} \
+                     action def A {{ in part s : S; attribute w; assign {assigned} := w; }}"
+                ),
+            );
+            ws.resolve_all();
+            assert!(ws.unresolved().is_empty(), "{assigned}");
+            let checked = ws.check_rules(&[file]);
+            let rule = "validateAssignmentActionUsageReferent";
+            assert!(
+                checked.violations.iter().all(|it| it.rule != rule),
+                "{checked:?}"
+            );
+            assert_eq!(checked.held.contains(&rule), asked, "{checked:?}");
+        }
     }
 
     /// The standard owns every member through a `Membership`; this
