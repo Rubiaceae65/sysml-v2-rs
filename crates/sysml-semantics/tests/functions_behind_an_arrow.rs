@@ -96,20 +96,19 @@ fn a_chain_is_invoked_as_it_is_before_its_arguments() {
 
 /// `select` and `collect` behind an arrow are functions as any other is
 /// (`FunctionOperationExpression : InvocationExpression`); the metaclasses of
-/// their own are written with a dot. The one in sight comes first, and the
-/// library's is found without an import.
+/// their own are written with a dot, which is syntax and needs no import.
 #[test]
 fn select_and_collect_are_named_as_any_function_is() {
     let own = "package Own { function select { in x; return y; } }";
     for (import, written, kind, function) in [
         (
-            "",
+            "import ControlFunctions::select;",
             "a->select { in x; x }",
             K::InvocationExpression,
             Some("ControlFunctions::select"),
         ),
         (
-            "",
+            "import ControlFunctions::*;",
             "a->collect { in x; x }",
             K::InvocationExpression,
             Some("ControlFunctions::collect"),
@@ -150,5 +149,28 @@ fn select_and_collect_are_named_as_any_function_is() {
         let mut recorded = ws.references().iter().filter(|it| it.file == file);
         let led = recorded.any(|it| Some(ws.qualified_name_of(it.target).as_str()) == function);
         assert_eq!(led, function.is_some(), "{text}: the name leads elsewhere");
+    }
+}
+
+/// `InstantiatedTypeMember` names the function by a qualified name (KerML
+/// 8.2.5.8.2), and no name is in sight that nothing brings there (8.2.3.5).
+/// The published models import the two wherever they write them.
+#[test]
+fn select_and_collect_need_an_import_as_any_function_does() {
+    for name in ["exists", "select", "collect"] {
+        for (import, missed) in [
+            ("", vec![name]),
+            ("private import ControlFunctions::*;", vec![]),
+        ] {
+            let mut ws = Workspace::new();
+            ws.load_dir(std::path::Path::new("../sysml-stdlib/library"))
+                .unwrap();
+            let text =
+                format!("package P {{ {import} feature a; feature b = a->{name} {{ in x; x }}; }}");
+            ws.add_file("m.kerml", &text);
+            ws.resolve_all();
+            let found: Vec<&str> = ws.unresolved().iter().map(|it| it.name.as_str()).collect();
+            assert_eq!(found, missed, "{text}");
+        }
     }
 }

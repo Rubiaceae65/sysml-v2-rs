@@ -312,6 +312,7 @@ fn a_model_of_classes_and_features_is_written_in_kerml_with_its_own_words() {
 }
 
 const EXPRESSIONS: &str = "package K {
+    private import ControlFunctions::*;
     attribute def Real;
     part def Vehicle { attribute speed; attribute xs; attribute flag; attribute fl; }
     part v : Vehicle {
