@@ -3407,7 +3407,7 @@ mod tests {
              part def Rig {\n\
              \tpart a1 : A;\n\
              \tpart a2 :> a1;\n\
-             \tpart a3 redefines a1 : Big;\n\
+             \tpart a3 redefines Rig::a1 : Big;\n\
              }\n",
         );
         let model = ws.model();

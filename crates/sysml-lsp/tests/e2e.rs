@@ -343,7 +343,7 @@ fn renaming_the_second_name_a_redefinition_borrows_leaves_the_first_alone() {
          \x20   part driver;\n\
          \x20   part driver_b;\n\
          \x20   part outer {\n\
-         \x20       part :>> driver :>> driver_b;\n\
+         \x20       part :>> Demo::driver :>> Demo::driver_b;\n\
          \x20       part also subsets driver;\n\
          \x20   }\n\
          }\n",
