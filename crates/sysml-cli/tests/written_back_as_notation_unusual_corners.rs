@@ -735,7 +735,7 @@ fn what_a_comment_names_as_its_subject_is_written_as_what_it_is_about() {
     let w = write_with(&model, &[package], &HashMap::new(), true);
     says(
         &w.sysml,
-        &["comment about A, B /* both */", "comment about A /* one */"],
+        &["comment about A, B /* both*/", "comment about A /* one*/"],
     );
 }
 
