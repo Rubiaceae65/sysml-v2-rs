@@ -13,13 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn vendor() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../vendor/sysml-v2-release")
-        .canonicalize()
-        .ok()?;
-    root.join("sysml.library").is_dir().then_some(root)
-}
+use sysml_corpus::vendor;
 
 fn models(root: &Path) -> Vec<PathBuf> {
     let mut found = sysml_semantics::model_files(&root.join("sysml/src"));

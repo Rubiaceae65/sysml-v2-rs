@@ -1,6 +1,6 @@
 //! Formatter guarantees over the whole official corpus: reparse
 //! equivalence (identical non-trivia token streams, no new errors) and
-//! idempotency. Skipped when the submodule is not checked out.
+//! idempotency. Reads the published release: `sysml_corpus::vendor`.
 //!
 //! A comment is compared by what it says rather than by how it was
 //! drawn: the formatter brings its interior under the column its `/*`

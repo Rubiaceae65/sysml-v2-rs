@@ -7,21 +7,14 @@
 //! writing against the release this claims to be and finding a name that
 //! is not there.
 //!
-//! So the two are compared whenever the submodule is checked out. Where
-//! it is not, this skips -- the copy is what ships, and the submodule is
-//! only how it is checked.
+//! So the two are compared; see `sysml_corpus::vendor` for where the
+//! release is.
 
 use std::path::{Path, PathBuf};
 
-/// The library inside the vendored release, when it is checked out.
+/// The library inside the published release.
 fn vendored() -> Option<PathBuf> {
-    let at =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/sysml-v2-release/sysml.library");
-    if at.is_dir() {
-        return Some(at);
-    }
-    eprintln!("skipping: {} is not checked out", at.display());
-    None
+    Some(sysml_corpus::vendor()?.join("sysml.library"))
 }
 
 fn model_files(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {

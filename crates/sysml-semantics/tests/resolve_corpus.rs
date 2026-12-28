@@ -1,5 +1,5 @@
 //! Resolution-rate regression test against the official corpus.
-//! Skipped when the submodule is not checked out.
+//! Reads the published release: `sysml_corpus::vendor`.
 
 use sysml_corpus::vendor;
 use sysml_semantics::Workspace;

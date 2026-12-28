@@ -7,7 +7,7 @@
 //! box, and that the specializations the model holds are exactly the ones
 //! drawn.
 //!
-//! Skipped when the submodule is not checked out.
+//! Reads the published release: `sysml_corpus::vendor`.
 
 use std::collections::HashSet;
 

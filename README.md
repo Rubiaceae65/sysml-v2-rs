@@ -39,6 +39,9 @@ models, which arrive as a submodule:
 git submodule update --init --depth 1
 ```
 
+A checkout elsewhere is named in `SYSML_V2_RELEASE`. Without either the tests
+fail; `SYSML_CORPUS=absent` says that there is none, and they pass without it.
+
 ## Usage
 
 ```console

@@ -1,21 +1,13 @@
 //! Regression test against the official SysML-v2-Release corpus.
 //!
-//! Requires the `vendor/sysml-v2-release` git submodule; the test is skipped
-//! (with a note) when the submodule is not checked out.
+//! Requires the published release; see `sysml_corpus::vendor`.
 
-use std::path::Path;
-
-use sysml_corpus::model_files;
+use sysml_corpus::{model_files, vendor};
 use sysml_syntax::{parse_dialect, Dialect};
 
 fn check_corpus(subdir: &str) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../vendor/sysml-v2-release")
-        .join(subdir);
-    if !root.exists() {
-        eprintln!("skipping corpus test: {} not checked out", root.display());
-        return;
-    }
+    let Some(root) = vendor() else { return };
+    let root = root.join(subdir);
     let files = model_files(&root);
     assert!(
         !files.is_empty(),

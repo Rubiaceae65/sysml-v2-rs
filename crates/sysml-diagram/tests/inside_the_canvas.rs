@@ -6,7 +6,7 @@
 //! renderer sized the boxes -- 0.6 em a column, two columns for a
 //! character an em across -- and holds it inside the canvas.
 //!
-//! Skipped when the submodule is not checked out.
+//! Reads the published release: `sysml_corpus::vendor`.
 
 use sysml_corpus::sysml_examples;
 use sysml_diagram::{definition_diagram, interconnection_diagram, render, Style};

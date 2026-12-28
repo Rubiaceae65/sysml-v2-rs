@@ -39,6 +39,7 @@ schemars = { version = "1", optional = true }
 unicode-ident = "1"
 
 [dev-dependencies]
+sysmlv2-corpus.workspace = true
 # the plan's tests plan against the standard library, which is where
 # the answer to "what does this bottom out in" lives
 sysmlv2-stdlib.workspace = true

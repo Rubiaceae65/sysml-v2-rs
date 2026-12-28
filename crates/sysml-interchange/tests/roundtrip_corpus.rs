@@ -1,17 +1,12 @@
 //! JSON round-trip over the whole standard library, resolved first so the
 //! reified typings and specializations -- and the derived properties
-//! computed from them -- are exercised at full scale. Skipped when the
-//! corpus submodule is not checked out.
+//! computed from them -- are exercised at full scale.
 
 use std::path::Path;
 
 #[test]
 fn library_round_trips_through_json() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sysml-stdlib/library");
-    if !root.exists() {
-        eprintln!("skipping: {} not checked out", root.display());
-        return;
-    }
     let files = sysml_semantics::model_files(&root);
 
     let mut ws = sysml_semantics::Workspace::new();

@@ -30,6 +30,7 @@ name = "sysml_stdlib"
 # compiled rather than asserted. A dev-dependency reaches no further
 # than `cargo test` here: nothing that depends on this crate builds it.
 [dev-dependencies]
+sysmlv2-corpus.workspace = true
 sysmlv2-semantics.workspace = true
 
 [lints]

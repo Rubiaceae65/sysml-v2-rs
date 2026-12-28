@@ -24,7 +24,7 @@
 //! exist. Read as the constraint's own words say, a subject under an
 //! action definition is reported.
 //!
-//! Skipped when the submodule is not checked out: without the library the
+//! It needs the published release (`sysml_corpus::vendor`): without the library the
 //! constraints report what is missing rather than what is wrong.
 
 use std::collections::BTreeSet;

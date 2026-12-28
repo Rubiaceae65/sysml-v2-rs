@@ -7,7 +7,7 @@
 //! words the grammar spells inline (`{ kind = 'guard' }`) -- which the
 //! parser must keep usable as a plain name.
 //!
-//! Skipped when the corpus submodule is not checked out.
+//! Reads the published release: `sysml_corpus::vendor`.
 
 use std::collections::BTreeSet;
 use std::path::Path;

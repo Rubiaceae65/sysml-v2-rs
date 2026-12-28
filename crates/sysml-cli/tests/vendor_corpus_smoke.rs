@@ -12,8 +12,7 @@
 //! git submodule update --init --depth 1
 //! ```
 //!
-//! Skips when `vendor/` is absent -- packaged crates do not ship it -- but
-//! a checkout that is present and truncated fails instead.
+//! or one named elsewhere; see `sysml_corpus::vendor`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,19 +26,6 @@ fn sysml(args: &[&str]) -> Output {
         .args(args)
         .output()
         .unwrap()
-}
-
-fn vendor_root() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/sysml-v2-release");
-    if root.is_dir() {
-        Some(root)
-    } else {
-        eprintln!(
-            "skipping vendor corpus smoke test: {} not checked out",
-            root.display()
-        );
-        None
-    }
 }
 
 /// Every `.sysml`/`.kerml` file the vendored release ships, whatever the
@@ -67,7 +53,9 @@ fn count_by_extension(files: &[PathBuf]) -> BTreeMap<String, usize> {
 
 #[test]
 fn corpus_subcommand_reports_a_clean_parse_rate() {
-    let Some(root) = vendor_root() else { return };
+    let Some(root) = sysml_corpus::vendor() else {
+        return;
+    };
     let by_ext = count_by_extension(&corpus_files(&root));
     // the release carries both notations; only one means a partial checkout
     assert!(
@@ -100,7 +88,9 @@ fn corpus_subcommand_reports_a_clean_parse_rate() {
 
 #[test]
 fn parse_subcommand_succeeds_on_every_corpus_file() {
-    let Some(root) = vendor_root() else { return };
+    let Some(root) = sysml_corpus::vendor() else {
+        return;
+    };
     let files = corpus_files(&root);
 
     let mut args = vec!["parse"];

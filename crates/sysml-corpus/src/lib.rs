@@ -7,7 +7,8 @@
 //! not; some probe the release directory and some the library inside it,
 //! so a submodule checked out but empty is a skip for some and a failure
 //! for others; some say out loud that they are skipping and some go
-//! quiet. A walk of the tree with `Path::is_dir` follows a link and so
+//! quiet. None of them may skip unless whoever runs them has said that
+//! the release is not there. A walk of the tree with `Path::is_dir` follows a link and so
 //! goes round in circles.
 //!
 //! So it is answered here, once. This crate is `publish = false` and only
@@ -16,25 +17,47 @@
 
 use std::path::{Path, PathBuf};
 
-/// The vendored release, when the submodule is checked out.
+/// Where a release is that is not the submodule: a checkout of
+/// `https://github.com/Systems-Modeling/SysML-v2-Release`.
+pub const RELEASE: &str = "SYSML_V2_RELEASE";
+
+/// Set to `absent`, this says in so many words that there is no release,
+/// and the tests that read it pass without it.
+pub const CORPUS: &str = "SYSML_CORPUS";
+
+/// The published release: the one [`RELEASE`] names, or the submodule.
 ///
-/// Corpus tests skip rather than fail without it, and they all skip for
-/// the same reason and say so in the same words.
+/// `None` only where whoever runs the tests has said that it is not there.
+///
+/// # Panics
+///
+/// Where it is not there and nobody said so. A test that returns early is
+/// counted among those that passed, and what it says on the way is shown
+/// of a test that fails alone: the names of the published models went
+/// unread through run after run, each of them green.
 pub fn vendor() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/sysml-v2-release");
-    announced(&root)
+    let named = std::env::var_os(RELEASE).map(PathBuf::from);
+    let submodule = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/sysml-v2-release");
+    let absent = std::env::var_os(CORPUS).is_some_and(|it| it == "absent");
+    release_at(&named.unwrap_or(submodule), absent)
 }
 
-/// [`checked_out`], saying out loud when the answer is no.
+/// [`checked_out`], which may only be `None` where that was said.
 ///
-/// A test that returns early without a word is indistinguishable from a
-/// test that passed, and the reader of a CI log is the one who has to
-/// tell them apart.
-pub fn announced(root: &Path) -> Option<PathBuf> {
-    let found = checked_out(root);
-    if found.is_none() {
-        eprintln!("skipping: {} is not checked out", root.display());
+/// # Panics
+///
+/// Where there is no release at `root` and `absent` is false.
+pub fn release_at(root: &Path, absent: bool) -> Option<PathBuf> {
+    if absent {
+        return None;
     }
+    let found = checked_out(root);
+    assert!(
+        found.is_some(),
+        "no published release at {}: check out the submodule, name a checkout in {RELEASE}, \
+         or say that there is none with {CORPUS}=absent",
+        root.display()
+    );
     found
 }
 
@@ -139,12 +162,14 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 mod tests {
     use super::*;
 
-    /// The answer for a checkout that has no submodule, which is the one
-    /// the real `vendor` cannot give while the submodule is there.
+    /// A release that is not there is nothing to pass by, unless that is said.
     #[test]
-    fn a_release_that_is_not_there_is_not_a_release() {
+    fn a_release_that_is_not_there_is_said_or_fails() {
         let missing = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-such-checkout");
-        assert_eq!(announced(&missing), None);
+        assert_eq!(release_at(&missing, true), None);
+        let why = std::panic::catch_unwind(|| release_at(&missing, false)).unwrap_err();
+        let why = why.downcast_ref::<String>().unwrap();
+        assert!(why.contains(RELEASE) && why.contains(CORPUS), "{why}");
     }
 
     /// And neither is a directory that exists but holds no library --

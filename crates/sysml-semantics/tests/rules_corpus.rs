@@ -6,7 +6,7 @@
 //! and not the corpus. That is the whole test: there are no negative
 //! examples to check against, and this is the one ground truth there is.
 //!
-//! Skipped when the submodule is not checked out.
+//! Reads the published release: `sysml_corpus::vendor`.
 
 use sysml_corpus::vendor;
 use sysml_semantics::Workspace;
