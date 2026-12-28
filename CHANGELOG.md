@@ -112,6 +112,8 @@ and what the model has was held to it. What differed:
 - **A name does not lead past its own declaration.** `in size : size;` names
   the parameter itself (KerML 8.2.3.5.4), and was read as the `size` further
   out. It is refused, with the name to write, `P::size`.
+- `Workspace::imported_alias` answers for an alias imported by its short name
+  too.
 - **Two spellings, one thing.** `=>` is read as `crosses` is (SysML 8.2.2.1.2,
   KerML 8.2.2.7): `end part p => a.b;` lost its name and what it crosses. And
   `@n : M` as `metadata n : M` is (SysML 8.2.2.27): it was refused, or, with a

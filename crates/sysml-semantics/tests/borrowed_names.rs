@@ -105,3 +105,24 @@ fn a_reference_subsetting_borrows_the_name_too() {
         "the reference that refers to `hub` answers to its name"
     );
 }
+
+/// `import L::k;` of `alias <k> Kilo for Mass;` imports the alias by its short
+/// name, as `import L::Kilo;` does by its name (KerML 8.3.2.4.4).
+#[test]
+fn an_alias_is_imported_by_either_of_its_names() {
+    for (name, aliased) in [("k", true), ("Kilo", true), ("Mass", false)] {
+        let mut ws = Workspace::new();
+        let text = format!(
+            "package P {{ package L {{ attribute def Mass; alias <k> Kilo for Mass; }} private import L::{name}; }}"
+        );
+        ws.add_file("m.sysml", &text);
+        ws.resolve_all();
+        let ids: Vec<_> = ws.model().ids().collect();
+        let import = ids
+            .into_iter()
+            .find(|&it| ws.model().kind(it).is_a(sysml_model::ElementKind::Import))
+            .unwrap();
+        assert_eq!(ws.imported_alias(import).is_some(), aliased, "{text}");
+        assert!(ws.import_of(import).is_some(), "{text}");
+    }
+}

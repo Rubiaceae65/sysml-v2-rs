@@ -64,7 +64,7 @@ impl Workspace {
         };
         self.model.owned(ns).iter().copied().find(|&member| {
             self.model.kind(member) == ElementKind::Membership
-                && self.model.name(member) == Some(leaf.as_str())
+                && self.member_name_matches(member, &leaf)
         })
     }
     /// The members the imports of `ns` bring into it, resolved and
