@@ -22,6 +22,7 @@ sysmlv2-syntax.workspace = true
 sysmlv2-model.workspace = true
 
 [dev-dependencies]
+roxmltree = "0.20"
 sysmlv2-corpus.workspace = true
 
 [lints]
