@@ -10,6 +10,8 @@
 //! The answers are cached: a lookup asks once per namespace per segment,
 //! and the standard library specializes deeply.
 
+use std::collections::HashSet;
+
 use sysml_model::{ElementId, ElementKind, Role, Value};
 use sysml_syntax::{is_name_chain, SyntaxKind, SyntaxNode};
 
@@ -236,6 +238,9 @@ impl Workspace {
         for target in implied {
             push_supertype(&mut supers, elem, target);
         }
+        for of in self.portioned(elem) {
+            push_supertype(&mut supers, elem, of);
+        }
         // "If a Usage has an owningVariationDefinition, then it must directly
         // or indirectly specialize that Definition", and the same for the
         // usage it is a variant of (`checkUsageVariationDefinitionSpecialization`,
@@ -388,6 +393,58 @@ impl Workspace {
         }
         self.supertypes.insert(elem, supers.clone());
         supers
+    }
+    /// The types a time slice or a snapshot has for being one, where it states
+    /// none: those of what it is a portion of.
+    ///
+    /// "If it is declared in the body of an occurrence definition, then it
+    /// represents a portion of the instances of the containing occurrence
+    /// definition. If it is declared in the body of another occurrence usage,
+    /// then it represents a portion of the instances of the definition(s) of
+    /// that containing usage" (SysML 7.9.3). No constraint says so --
+    /// `checkOccurrenceUsageSnapshotSpecialization` makes it an `Occurrence`
+    /// and no more -- and the standard's own Annex A.13 redefines the `time` of
+    /// an individual in a snapshot of a time slice of it.
+    fn portioned(&mut self, elem: ElementId) -> Vec<ElementId> {
+        if self.model.maybe(elem, "portionKind").is_none() || self.states_a_type(elem) {
+            return Vec::new();
+        }
+        let Some(whole) = self.model.owner(elem) else {
+            return Vec::new();
+        };
+        let kind = self.model.kind(whole);
+        if kind.is_a(ElementKind::OccurrenceDefinition) {
+            return vec![whole];
+        }
+        match kind.is_a(ElementKind::OccurrenceUsage) {
+            true => self.definitions_of(whole),
+            false => Vec::new(),
+        }
+    }
+    /// Whether a usage is written with a typing, `: T`.
+    fn states_a_type(&self, elem: ElementId) -> bool {
+        let written = self.source.get(&elem);
+        written.is_some_and(|it| {
+            let parts = relationship_parts(it);
+            parts.iter().any(|(part, _)| *part == SyntaxKind::TYPING)
+        })
+    }
+    /// The definitions of a usage: the nearest up each way, through what it
+    /// subsets and redefines.
+    fn definitions_of(&mut self, usage: ElementId) -> Vec<ElementId> {
+        let mut found = Vec::new();
+        let mut open = self.supertypes_of(usage);
+        let mut seen = HashSet::from([usage]);
+        while let Some(general) = open.pop() {
+            if !seen.insert(general) {
+                continue;
+            }
+            match self.model.kind(general).is_a(ElementKind::Feature) {
+                true => open.extend(self.supertypes_of(general)),
+                false => found.push(general),
+            }
+        }
+        found
     }
     /// What a feature redefines: what its declaration says, and for a
     /// parameter of a behaviour or a step what stands at its place.

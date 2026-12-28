@@ -143,6 +143,11 @@ and what the model has was held to it. What differed:
 - `Workspace::imported_alias` answers for an alias imported by its short name
   too.
 - `Workspace::documentation_of` keeps a `*` that is no margin.
+- **A portion has what it is a portion of.** A time slice or a snapshot that
+  states no type has the types of what it stands in, through any depth (SysML
+  7.9.3): `snapshot s { :>> mass = 1; }` in a `Vehicle` redefines its `mass`,
+  as the standard's Annex A.13 writes it. No constraint says so; the words of
+  the clause do. One that states a type keeps to it.
 - **Two spellings, one thing.** `=>` is read as `crosses` is (SysML 8.2.2.1.2,
   KerML 8.2.2.7): `end part p => a.b;` lost its name and what it crosses. And
   `@n : M` as `metadata n : M` is (SysML 8.2.2.27): it was refused, or, with a
