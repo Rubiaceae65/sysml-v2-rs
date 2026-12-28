@@ -82,6 +82,9 @@ and what the model has was held to it. What differed:
   looked up among the features of what is assigned before what stands around
   it, so `t` was a feature `t` of the type of `b` where that has one (SysML
   8.2.2.17.5).
+- **Satisfy.** `assert satisfy requirement q : R by p;` is read, as SysML
+  8.2.2.21.2 has it; it was refused at `requirement`, and read without
+  `assert`.
 - **Order.** What an element owns stands in the order of its production,
   what nobody writes included.
 

@@ -1007,6 +1007,12 @@ impl Parser<'_> {
             self.error_and_bump("this is written twice");
         }
         self.eat(NOT_KW);
+        // `SatisfyRequirementUsage = OccurrenceUsagePrefix 'assert' 'not'?
+        // 'satisfy' ( OwnedReferenceSubsetting ... | 'requirement'
+        // UsageDeclaration ) ...` (SysML 8.2.2.21.2)
+        if led == ASSERT_KW {
+            self.eat(SATISFY_KW);
+        }
         let before = self.pos;
         self.opt_prefix_metadata(); // `assume #goal constraint c;`
         let annotated = self.pos != before;
