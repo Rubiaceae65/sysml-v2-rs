@@ -1616,6 +1616,9 @@ impl Parser<'_> {
             sends |= here == SEND_KW;
             loops |= here == FOR_KW;
             decides |= here == IF_KW;
+            // `action a while c action b { }`: a loop with a name is handed
+            // its body as one without a name is
+            hands |= names_a_node && here == WHILE_KW;
             // `send 1 to { p };`, `for i in { xs } { }`, and `to` is an
             // expression in a `send` alone
             let asks = !was_operand
@@ -2874,7 +2877,8 @@ impl Parser<'_> {
                 if self.eat(EQ) {
                     self.expr_bp(0);
                 }
-            } else if self.at_expr_start() {
+            // `f({ a < b })`: a `BodyExpression` is a value like any other
+            } else if self.at_expr_start() || self.at(L_BRACE) {
                 self.expr_bp(0);
             } else {
                 self.error_and_bump("expected an argument");
