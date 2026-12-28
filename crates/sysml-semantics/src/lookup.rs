@@ -648,25 +648,32 @@ impl Workspace {
             // `inheritedMemberships` is `removeRedefinedFeatures(...)` (KerML
             // 8.3.3.1.10): what a feature of the type stands in the place
             // of is no member of it, under any name
-            // The standard's own libraries name by `redefines source` what a
-            // general of the type has already given another name.
-            let names_redefined = self.naming_redefined == Some(ns)
-                || self.naming_redefined.is_some() && self.in_library(self.origin);
-            if !names_redefined {
-                let mut left = Vec::new();
-                for hit in hits {
-                    match self.redefined_away(ns, hit) {
-                        // of an outermost lookup alone: the ones made on the
-                        // way say nothing of the name that was asked for
-                        Some(by) if self.depth <= 1 => {
-                            self.passed_over = self.passed_over.or(Some((hit, by)));
-                        }
-                        Some(_) => {}
-                        None => left.push(hit),
-                    }
+            let mut left = Vec::new();
+            for hit in hits {
+                // the name of what is redefined is looked up for the type
+                // that has not lost it yet
+                let by = match self.naming_redefined {
+                    Some(ty) if ty == ns => None,
+                    _ => self.redefined_away(ns, hit),
+                };
+                let Some(by) = by else {
+                    left.push(hit);
+                    continue;
+                };
+                // The standard's own libraries name by `redefines source`
+                // what a general of the type has given another name
+                if self.naming_redefined.is_some() && self.in_standard_library(self.origin) {
+                    self.lenient.push((self.origin, hit));
+                    left.push(hit);
+                    continue;
                 }
-                hits = left;
+                // of an outermost lookup alone: the ones made on the way say
+                // nothing of the name that was asked for
+                if self.depth <= 1 {
+                    self.passed_over = self.passed_over.or(Some((hit, by)));
+                }
             }
+            hits = left;
             if let Some(&most) = hits
                 .iter()
                 .find(|&&hit| {
@@ -843,6 +850,17 @@ impl Workspace {
             at = owner;
         }
         false
+    }
+    /// Whether an element is in a `standard library package`, which only the
+    /// standard writes: not one a model calls a library.
+    fn in_standard_library(&self, elem: ElementId) -> bool {
+        std::iter::successors(Some(elem), |&it| self.model.owner(it))
+            .take_while(|&it| it != self.root)
+            .last()
+            .is_some_and(|it| {
+                self.model.kind(it).is_a(ElementKind::LibraryPackage)
+                    && self.model.flag(it, "isStandard")
+            })
     }
     /// One of the standard library's own types, `Actions::Action`, for an
     /// element that specializes it without saying so.

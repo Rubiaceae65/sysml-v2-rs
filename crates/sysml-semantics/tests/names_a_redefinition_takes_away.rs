@@ -125,3 +125,46 @@ fn the_name_to_write_instead_is_told() {
         assert_eq!(why.as_deref(), Some(told), "{rest}");
     }
 }
+
+/// The standard's own libraries name a feature that is gone in two places, and
+/// are read; nowhere else is it done, not in what a model calls a library.
+#[test]
+fn only_the_standard_names_what_is_gone() {
+    let mut ws = Workspace::new();
+    let library = concat!(env!("CARGO_MANIFEST_DIR"), "/../sysml-stdlib/library");
+    ws.load_dir(std::path::Path::new(library)).unwrap();
+    ws.resolve_all();
+    assert_eq!(ws.unresolved().len(), 0);
+    let named: Vec<(String, String)> = ws
+        .redefined_by_a_name_that_is_gone()
+        .into_iter()
+        .map(|(by, gone)| (ws.qualified_name_of(by), ws.qualified_name_of(gone)))
+        .collect();
+    let of = |by: &str, gone: &str| {
+        let gone = format!("Links::BinaryLink::{gone}");
+        (format!("Occurrences::InsideOf::{by}"), gone)
+    };
+    assert_eq!(
+        named,
+        [of("smallerSpace", "source"), of("largerSpace", "target")]
+    );
+
+    let gone = "assoc L { end feature source; end feature target; }
+        assoc M :> L { end feature one redefines source; end feature other redefines target; }
+        assoc N :> M { end feature three redefines source; end feature four redefines other; }";
+    for (package, refused) in [
+        ("package", 1),
+        ("library package", 1),
+        ("standard library package", 0),
+    ] {
+        let mut ws = Workspace::new();
+        ws.add_file("m.kerml", &format!("{package} P {{ {gone} }}"));
+        ws.resolve_all();
+        assert_eq!(
+            ws.unresolved().len(),
+            refused,
+            "{package}: {:?}",
+            ws.unresolved()
+        );
+    }
+}

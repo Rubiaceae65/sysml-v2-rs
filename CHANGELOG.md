@@ -87,6 +87,11 @@ and what the model has was held to it. What differed:
   8.3.3.1.10), and a name in a value may be that of the feature that has the
   value (8.2.3.5.4): in `part room : Room { ref part :>> bar = bar; }` it is
   the room's own.
+  Two elements of the standard's libraries redefine by a name that is gone,
+  `Occurrences::InsideOf::smallerSpace` (`redefines source`) and
+  `Occurrences::InsideOf::largerSpace` (`redefines target`): their general
+  `SpaceLink` has given both another name. They are read as `BinaryLink`'s;
+  in any other text such a name is refused.
 - **Satisfy.** `assert satisfy requirement q : R by p;` is read, as SysML
   8.2.2.21.2 has it; it was refused at `requirement`, and read without
   `assert`.

@@ -461,6 +461,9 @@ pub struct Workspace {
     /// What a lookup passed over because it is redefined, with what
     /// redefines it: the first of the last outermost one.
     passed_over: Option<(ElementId, ElementId)>,
+    /// The features of the standard's libraries that redefine by a name
+    /// their type no longer has, each with what it names.
+    lenient: Vec<(ElementId, ElementId)>,
     /// The elements whose cached supertypes or semantic bases were
     /// worked out while a name was missing, and so are only as
     /// complete as the workspace was at the time.
@@ -543,6 +546,7 @@ impl Clone for Workspace {
             misses: self.misses,
             wrong_kind: None,
             passed_over: None,
+            lenient: Vec::new(),
             incomplete: self.incomplete.clone(),
             origin: self.root,
             imports: self.imports.clone(),
@@ -602,6 +606,7 @@ impl Workspace {
             misses: 0,
             wrong_kind: None,
             passed_over: None,
+            lenient: Vec::new(),
             incomplete: HashSet::new(),
             origin: root,
             imports: HashMap::new(),
@@ -1255,6 +1260,19 @@ impl Workspace {
                 }
             })
             .collect()
+    }
+
+    /// The features that redefine another by a name that names nothing where
+    /// they stand, each with what it is taken for.
+    ///
+    /// By KerML 8.3.3.1.10 a type has no name for what one of its generals
+    /// redefines. The standard's own libraries write two such names, and are
+    /// read all the same; in any other model such a name is refused.
+    pub fn redefined_by_a_name_that_is_gone(&self) -> Vec<(ElementId, ElementId)> {
+        let mut all = self.lenient.clone();
+        all.sort_unstable();
+        all.dedup();
+        all
     }
 
     /// Where the name written at `range` in `file` resolved to nothing
