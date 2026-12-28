@@ -97,6 +97,10 @@ and what the model has was held to it. What differed:
   name `x`, as `end x [1] part p;` did, whatever the end is; and `then ref
   snapshot s : O;`, `then individual s : O;` and `then snapshot part s : O;`
   declare one `s`, as the same words do without the `then`.
+- **Two spellings, one thing.** `=>` is read as `crosses` is (SysML 8.2.2.1.2,
+  KerML 8.2.2.7): `end part p => a.b;` lost its name and what it crosses. And
+  `@n : M` as `metadata n : M` is (SysML 8.2.2.27): it was refused, or, with a
+  short name, lost its name and its type.
 - **What is not inherited** does not hang on the order of the generals: both
   conditions of `removeRedefinedFeatures` (KerML 8.3.3.1.10) are asked. A
   feature is gone where another inherited one redefines it, and where the type

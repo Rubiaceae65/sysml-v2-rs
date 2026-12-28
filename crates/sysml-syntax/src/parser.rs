@@ -560,7 +560,7 @@ impl Parser<'_> {
                 | COLON_GT
                 | SPECIALIZES_KW
                 | SUBSETS_KW
-                | CROSSES_KW
+                | CROSSES_KW | FAT_ARROW
                 | COLON_GT_GT
                 | REDEFINES_KW
                 | COLON_COLON_GT
@@ -724,7 +724,7 @@ impl Parser<'_> {
             // `:>> quantity = isq.L;` — a kind-less usage starting with a
             // feature specialization
             COLON_GT | COLON_GT_GT | COLON_COLON_GT | SPECIALIZES_KW | SUBSETS_KW
-            | REDEFINES_KW | REFERENCES_KW | CROSSES_KW | EQ | COLON_EQ => {
+            | REDEFINES_KW | REFERENCES_KW | CROSSES_KW | FAT_ARROW | EQ | COLON_EQ => {
                 self.start_node_at(cp, USAGE);
                 self.usage_tail();
                 self.finish_node();
@@ -902,18 +902,19 @@ impl Parser<'_> {
     fn metadata_annotation(&mut self, cp: Checkpoint) {
         self.start_node_at(cp, METADATA_ANNOTATION);
         self.bump();
-        if self.nth_starts_qualified(0) {
+        // `@n : M`, `@<s> n typed by M`: `MetadataUsageDeclaration = (
+        // Identification ( ':' | 'typed' 'by' ) )? OwnedFeatureTyping`, as
+        // after `metadata`
+        let short = self.at(LT);
+        self.opt_short_name();
+        let typed = matches!(self.nth(1), COLON | TYPED_KW)
+            || (self.nth(1) == DEFINED_KW || self.nth_is_word(1, "typed")) && self.nth(2) == BY_KW;
+        if short && self.at(COLON) || self.at_name() && typed {
+            self.opt_typing_name();
+            self.named = true;
+        } else if self.nth_starts_qualified(0) {
             self.qualified_name_chain();
             self.named = true;
-            // `@m typed by M`: the same `MetadataUsageDeclaration` as
-            // after `metadata`, whose `typed` SysML does not reserve
-            if self.nth_is_word(0, "typed") && self.nth(1) == BY_KW {
-                self.start_node(TYPING);
-                self.bump(); // `typed`
-                self.bump(); // `by`
-                self.type_ref();
-                self.finish_node();
-            }
         } else {
             self.error("expected the metadata definition the annotation is of");
         }
@@ -1500,6 +1501,7 @@ impl Parser<'_> {
                     | SPECIALIZES_KW
                     | SUBSETS_KW
                     | CROSSES_KW
+                    | FAT_ARROW
                     | REDEFINES_KW
                     | REFERENCES_KW
                     | CHAINS_KW
@@ -1539,7 +1541,7 @@ impl Parser<'_> {
                     // KerML may type a feature again after another of
                     // its relationships: `feature x1 subsets g typed by
                     // A subsets f typed by B`
-                    | COLON_GT | SPECIALIZES_KW | SUBSETS_KW | CROSSES_KW | COLON_GT_GT
+                    | COLON_GT | SPECIALIZES_KW | SUBSETS_KW | CROSSES_KW | FAT_ARROW | COLON_GT_GT
                     | REDEFINES_KW | COLON_COLON_GT | REFERENCES_KW
             ) {
                 given.clear();
@@ -1555,6 +1557,7 @@ impl Parser<'_> {
                         | SPECIALIZES_KW
                         | SUBSETS_KW
                         | CROSSES_KW
+                        | FAT_ARROW
                         | COLON_GT_GT
                         | REDEFINES_KW
                         | COLON_COLON_GT
@@ -1665,7 +1668,7 @@ impl Parser<'_> {
                     return;
                 }
                 COLON | TYPED_KW | DEFINED_KW => self.typing_part(),
-                COLON_GT | SPECIALIZES_KW | SUBSETS_KW | CROSSES_KW => {
+                COLON_GT | SPECIALIZES_KW | SUBSETS_KW | CROSSES_KW | FAT_ARROW => {
                     self.relationship_part(SUBSETTING)
                 }
                 COLON_GT_GT | REDEFINES_KW => self.relationship_part(REDEFINITION),
@@ -1729,7 +1732,7 @@ impl Parser<'_> {
                 | PARALLEL_KW | ASSIGN_KW | SEND_KW | TERMINATE_KW | LOOP_KW | ORDERED_KW
                 | NONUNIQUE_KW | CONNECT_KW | BIND_KW | ALLOCATE_KW | SUBTYPE_KW | SUBSET_KW
                 | REDEFINITION_KW | TYPING_KW | SPECIALIZATION_KW | SUBCLASSIFIER_KW | COMMA
-                | QUESTION | QUESTION_QUESTION | FAT_ARROW | LANGUAGE_KW => self.bump(),
+                | QUESTION | QUESTION_QUESTION | LANGUAGE_KW => self.bump(),
                 k if k.is_control_node_kw() => operand = self.control_node(),
                 // `action f for i in xs { ... }` declares its loop variable
                 // as the statement form does
@@ -2080,7 +2083,7 @@ impl Parser<'_> {
             loop {
                 match self.current() {
                     COLON | TYPED_KW | DEFINED_KW => self.typing_part(),
-                    COLON_GT | SPECIALIZES_KW | SUBSETS_KW | CROSSES_KW => {
+                    COLON_GT | SPECIALIZES_KW | SUBSETS_KW | CROSSES_KW | FAT_ARROW => {
                         self.relationship_part(SUBSETTING)
                     }
                     COLON_GT_GT | REDEFINES_KW => self.relationship_part(REDEFINITION),
@@ -2423,7 +2426,7 @@ impl Parser<'_> {
                     | SUBSETS_KW
                     | REDEFINES_KW
                     | REFERENCES_KW
-                    | CROSSES_KW
+                    | CROSSES_KW | FAT_ARROW
                     | TYPED_KW
                     | DEFINED_KW
                     // the KerML relations, which follow a declared name
@@ -4083,9 +4086,9 @@ mod tests {
                 "{text}"
             );
         }
-        // `@` opens the same declaration; its name stands where the
-        // definition does when there is no typing, and every spelling of
-        // the typing follows it alike
+        // `@` opens the same declaration: `MetadataUsage = ( '@' |
+        // 'metadata' ) MetadataUsageDeclaration` with `( Identification (
+        // ':' | 'typed' 'by' ) )?` (SysML 8.2.2.27), and its name is one
         for text in [
             "part def P { @m defined by M; }",
             "part def P { @m typed by M; }",
@@ -4098,7 +4101,7 @@ mod tests {
                 .find(|it| it.kind() == METADATA_ANNOTATION)
                 .unwrap();
             let kinds: Vec<SyntaxKind> = annotation.children().map(|it| it.kind()).collect();
-            assert_eq!(kinds, [QUALIFIED_NAME, TYPING, BODY], "{text}");
+            assert_eq!(kinds, [NAME, TYPING, BODY], "{text}");
         }
         // and with nothing after it the name is still the definition
         assert_eq!(

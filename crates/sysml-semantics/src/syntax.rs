@@ -417,15 +417,18 @@ pub(crate) fn last_from(node: &SyntaxNode) -> Option<sysml_syntax::TextSize> {
         .last()
 }
 
-/// The metadata definition an `@name`/`#name` annotation names: the
-/// qualified name sitting directly under the annotation node.
+/// The metadata definition an `@M` or `@n : M` annotation names.
 pub(crate) fn metadata_target(node: &SyntaxNode) -> Option<Target> {
     if node.kind() != SyntaxKind::METADATA_ANNOTATION {
         return None;
     }
-    let qname = node
-        .children()
-        .find(|c| c.kind() == SyntaxKind::QUALIFIED_NAME)?;
+    let is_name = |it: &SyntaxNode| it.kind() == SyntaxKind::QUALIFIED_NAME;
+    // `@n : M` says it in a typing, as `metadata n : M` does
+    let typed = || {
+        let typing = |it: &SyntaxNode| it.kind() == SyntaxKind::TYPING;
+        node.children().find(typing)?.descendants().find(is_name)
+    };
+    let qname = node.children().find(is_name).or_else(typed)?;
     Some(Target {
         segments: name_segments(&qname),
         range: qname.text_range(),
@@ -510,7 +513,7 @@ fn parts_written(node: &SyntaxNode, of: Clause) -> Vec<(SyntaxKind, Vec<Target>)
                     .filter_map(|it| it.into_token())
                     .map(|it| it.kind())
                     .find(|it| !it.is_trivia())
-                    == Some(SyntaxKind::CROSSES_KW);
+                    .is_some_and(|it| matches!(it, SyntaxKind::CROSSES_KW | SyntaxKind::FAT_ARROW));
                 match crosses {
                     true => Some((SyntaxKind::CROSSES_KW, part)),
                     false => Some((part.kind(), part)),
