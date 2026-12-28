@@ -95,6 +95,25 @@ fn a_name_that_leads_nowhere_is_told_wherever_it_stands() {
     ] {
         texts.push((text.to_string(), name));
     }
+    // what a loop, an `if` or a trigger is handed, with a name of its own or
+    // without
+    for named in ["", "action l "] {
+        for body in ["", "action s "] {
+            for node in ["loop", "while true"] {
+                texts.push((
+                    format!("action def X {{ {named}{node} {body}{{ }} until NAME; }}"),
+                    "n",
+                ));
+            }
+            for node in ["while NAME", "if NAME", "for i in NAME"] {
+                texts.push((format!("action def X {{ {named}{node} {body}{{ }} }}"), "n"));
+            }
+        }
+    }
+    texts.push((
+        "calc def F { in x; } part def X { attribute y = F({ NAME < 2 }); }".to_string(),
+        "n",
+    ));
     let mut wrong = Vec::new();
     for (text, name) in texts {
         let of = |it: &str| {
@@ -210,4 +229,39 @@ fn an_else_without_its_if_is_told() {
         .map(|it| it.name.as_str())
         .collect();
     assert!(told.contains(&"indexes"), "{told:?}");
+}
+
+/// The body a loop is handed is the loop's own, whether it has a name or not.
+#[test]
+fn a_loop_with_a_name_owns_the_body_it_repeats() {
+    for (node, kind) in [
+        ("while true", K::WhileLoopActionUsage),
+        ("loop", K::WhileLoopActionUsage),
+        ("if true", K::IfActionUsage),
+        ("for i in n", K::ForLoopActionUsage),
+    ] {
+        for end in ["", " until true;"] {
+            if !end.is_empty() && kind != K::WhileLoopActionUsage {
+                continue;
+            }
+            let of = |named: &str| {
+                let mut ws = Workspace::new();
+                ws.add_file(
+                    "m.sysml",
+                    &format!("attribute n; action def X {{ {named}{node} action s {{ }}{end} }}"),
+                );
+                ws.resolve_all();
+                let model: &Model = ws.model();
+                let own: Vec<_> = model.ids().filter(|&it| model.kind(it) == kind).collect();
+                assert_eq!(own.len(), 1, "{named}{node}{end}");
+                model
+                    .owned(own[0])
+                    .iter()
+                    .map(|&it| (model.kind(it), model.name(it).map(str::to_owned)))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(of(""), of("action l "), "{node}{end}");
+            assert!(of("action l ").iter().any(|it| it.1.as_deref() == Some("s")));
+        }
+    }
 }

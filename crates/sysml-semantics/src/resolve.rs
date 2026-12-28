@@ -258,16 +258,7 @@ impl Workspace {
                 // what it asks and what it hands over -- `if g then a;`,
                 // `send x via p`, and the value `assign v := x` gives
                 self.resolve_asked(id, &node, &mut stats);
-                // `loop { ... } until done;` parses as two statements, and
-                // the builder folds the second into the loop it closes
-                if let Some(until) = node.next_sibling().filter(|next| {
-                    next.kind() == SyntaxKind::CONTROL_STMT
-                        && next
-                            .first_token()
-                            .is_some_and(|it| it.kind() == SyntaxKind::UNTIL_KW)
-                }) {
-                    self.resolve_asked(id, &until, &mut stats);
-                }
+                self.resolve_until(id, &node, &mut stats);
                 // `bind a = b;` writes its second end the way a value is
                 // written, and the ends were read above. What `assign x :=
                 // y` assigns is its second argument, which holds the value
@@ -298,6 +289,12 @@ impl Workspace {
                     || self.model.kind(id) == ElementKind::ForLoopActionUsage)
             {
                 self.resolve_trigger_type(id, &node, &mut stats);
+            }
+            // `action a while c { ... } until done;`
+            if node.kind() == SyntaxKind::USAGE
+                && self.model.kind(id) == ElementKind::WhileLoopActionUsage
+            {
+                self.resolve_until(id, &node, &mut stats);
             }
             // `comment about A, B /* ... */` and `metadata m : M about
             // A` both say what they are about, and the names they say it

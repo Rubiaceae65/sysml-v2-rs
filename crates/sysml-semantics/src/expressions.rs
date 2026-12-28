@@ -980,6 +980,23 @@ impl Workspace {
             self.resolve_expression(inside, &written, stats);
         }
     }
+    /// Look up what ends a loop. `loop { ... } until done;` parses as two
+    /// statements, and the builder folds the second into the loop it closes.
+    pub(crate) fn resolve_until(
+        &mut self,
+        id: ElementId,
+        node: &SyntaxNode,
+        stats: &mut ResolveStats,
+    ) {
+        if let Some(until) = node.next_sibling().filter(|next| {
+            next.kind() == SyntaxKind::CONTROL_STMT
+                && next
+                    .first_token()
+                    .is_some_and(|it| it.kind() == SyntaxKind::UNTIL_KW)
+        }) {
+            self.resolve_asked(id, &until, stats);
+        }
+    }
     /// Where what a node is handed is looked up from: inside the node.
     ///
     /// A name is looked up from the namespace that owns the element it is
