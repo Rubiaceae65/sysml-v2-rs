@@ -3011,13 +3011,6 @@ fn control_node_kind(token: SyntaxKind) -> Option<ElementKind> {
         SyntaxKind::FORK_KW => Some(ElementKind::ForkNode),
         SyntaxKind::JOIN_KW => Some(ElementKind::JoinNode),
         SyntaxKind::MESSAGE_KW => Some(ElementKind::FlowUsage),
-        // `then timeslice ownership[0..*] ordered { ... }` is written
-        // flat the same way, and read as the succession alone it took
-        // the portion's body with it: what the body declared came out
-        // owned by the step rather than by the portion, which is what
-        // `validateOccurrenceUsagePortionKind` -- a portion is owned by
-        // an occurrence -- says of the result.
-        SyntaxKind::SNAPSHOT_KW | SyntaxKind::TIMESLICE_KW => Some(ElementKind::OccurrenceUsage),
         _ => None,
     }
 }
@@ -3656,15 +3649,7 @@ fn is_of_the_end(token: SyntaxKind) -> bool {
     use SyntaxKind::*;
     matches!(
         token,
-        PERFORM_KW
-            | EXHIBIT_KW
-            | INCLUDE_KW
-            | EVENT_KW
-            | ASSERT_KW
-            | SATISFY_KW
-            | SNAPSHOT_KW
-            | TIMESLICE_KW
-            | INDIVIDUAL_KW
+        PERFORM_KW | EXHIBIT_KW | INCLUDE_KW | EVENT_KW | ASSERT_KW | SATISFY_KW
     )
 }
 

@@ -1260,7 +1260,14 @@ impl Parser<'_> {
             // usages: only take a name the next token confirms, so that
             // `flow p1.torque to p2.torque;` keeps `p1.torque` an expression
             self.declaring_effect = effect;
-            self.opt_decl_name();
+            // `end x part p;`: what stands before the declaration of the end
+            // is the name of its cross feature (`OwnedCrossFeature =
+            // BasicUsagePrefix UsageDeclaration`), counted or not
+            if ended && !kinded && self.at_name() && self.nth_begins_a_declaration(1) {
+                self.opt_name();
+            } else {
+                self.opt_decl_name();
+            }
             self.declaring_effect = false;
         }
         // Only what connects may open on the features it connects --
@@ -1456,6 +1463,7 @@ impl Parser<'_> {
         // and `part x [1] [2];` say nothing a model can mean.
         let mut operand = std::mem::take(&mut self.named);
         let mut counted = false;
+        let mut flowing = false;
         // What a declaration says once: its typing, its value and each
         // of `ordered` and `nonunique`. A word that joins a second
         // operand -- `connect a to b`, `first a then b` -- starts afresh.
@@ -1615,6 +1623,10 @@ impl Parser<'_> {
             }
             let was_counted = std::mem::replace(&mut counted, here == L_BRACKET);
             let after_flow = matches!(previous, THEN_KW | ELSE_KW | FIRST_KW);
+            // ... or behind words that stand before a kind: `then ref
+            // snapshot s;`
+            flowing =
+                after_flow || flowing && (previous.is_modifier_kw() || previous.is_visibility_kw());
             let after_connect = matches!(previous, CONNECT_KW | ALLOCATE_KW);
             let after_do = previous == DO_KW;
             previous = here;
@@ -1732,14 +1744,16 @@ impl Parser<'_> {
                     // `for i : T in xs`: the `in` is the loop's own
                     throughout = true;
                 }
-                // `then timeslice bob { ... }` declares the portion the
-                // flow runs into, and the name after the portion kind is
-                // its own, as it is when no `then` leads
-                TIMESLICE_KW | SNAPSHOT_KW if after_flow => {
-                    self.bump();
-                    let before = self.pos;
-                    self.opt_decl_name();
-                    operand = self.pos != before;
+                // `then timeslice bob { ... }`, `then ref individual snapshot
+                // s;` declare the occurrence the flow runs into, as `then
+                // part p;` does, and `end x snapshot p;` the end behind the
+                // cross feature `x`: neither needs a word for its kind
+                // (`IndividualUsage`, `PortionUsage`, SysML 8.2.2.9.2)
+                TIMESLICE_KW | SNAPSHOT_KW | INDIVIDUAL_KW if flowing || crosses => {
+                    let nested = self.checkpoint();
+                    self.gone_on_to = true;
+                    self.definition_or_usage(nested);
+                    return;
                 }
                 // `then message m of T` declares the message the flow
                 // runs into, before what it carries
@@ -2370,6 +2384,18 @@ impl Parser<'_> {
         self.start_node(TYPING);
         self.type_ref();
         self.finish_node();
+    }
+
+    /// Whether the word `n` ahead is one a usage may begin with: of its
+    /// kind, before its kind, or its prefix metadata.
+    fn nth_begins_a_declaration(&self, n: usize) -> bool {
+        let word = self.nth(n);
+        word.is_def_kind_kw()
+            || word.is_modifier_kw()
+            || matches!(
+                word,
+                HASH | PERFORM_KW | EXHIBIT_KW | INCLUDE_KW | EVENT_KW | ASSERT_KW | SATISFY_KW
+            )
     }
 
     fn opt_decl_name(&mut self) {

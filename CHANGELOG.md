@@ -14,13 +14,6 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 `sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
 
-**Read, and a name is lost without a word:**
-
-| text | what is lost | write |
-|---|---|---|
-| `end x perform action a;` | `x`, the name of the cross feature (SysML 8.2.2.6.2) | `end x [1] perform action a;`, with its count |
-| `then ref snapshot s : O;` | `s` | `then snapshot s : O;`, or the snapshot on its own and `then s;` |
-
 **Refused, though a production gives it:**
 
 | text | what is told | write |
@@ -100,6 +93,10 @@ and what the model has was held to it. What differed:
   the white space behind `/*` with its line end, and in every further line the
   white space, one `*` and one space. All else stands, a blank in front of
   `*/` and a second `*` included.
+- **Two names that were lost.** `end x part p;` gives the cross feature the
+  name `x`, as `end x [1] part p;` did, whatever the end is; and `then ref
+  snapshot s : O;`, `then individual s : O;` and `then snapshot part s : O;`
+  declare one `s`, as the same words do without the `then`.
 - **What is not inherited** does not hang on the order of the generals: both
   conditions of `removeRedefinedFeatures` (KerML 8.3.3.1.10) are asked. A
   feature is gone where another inherited one redefines it, and where the type
