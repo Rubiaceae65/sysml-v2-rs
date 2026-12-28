@@ -477,6 +477,9 @@ impl Workspace {
                 };
                 let redefining =
                     std::mem::replace(&mut self.redefining, part_kind == SyntaxKind::REDEFINITION);
+                let owner = self.model.owner(id);
+                let owner = owner.filter(|_| part_kind == SyntaxKind::REDEFINITION);
+                let naming = std::mem::replace(&mut self.naming_redefined, owner);
                 let found = found.or_else(|| {
                     self.resolve_written(
                         id,
@@ -486,6 +489,7 @@ impl Workspace {
                     )
                 });
                 self.redefining = redefining;
+                self.naming_redefined = naming;
                 match found {
                     Some(target) => {
                         stats.resolved += 1;

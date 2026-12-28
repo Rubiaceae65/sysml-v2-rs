@@ -772,6 +772,7 @@ impl Workspace {
                 self.record_miss(file, range, &segments, stats);
                 continue;
             };
+            self.in_value = true;
             match self.resolve_operand(from, &segments) {
                 Some(target) => {
                     stats.resolved += 1;
@@ -1023,6 +1024,7 @@ impl Workspace {
         if !matches!(segments, [only] if only == "self" || only == "that") {
             return self.resolve_from(elem, segments);
         }
+        self.in_value = false;
         // `self` and `that` are not looked up, so no qualified name was
         // walked to reach what they name.
         self.chain.clear();

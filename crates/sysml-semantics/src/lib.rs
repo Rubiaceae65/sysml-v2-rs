@@ -109,6 +109,9 @@ pub struct Unresolved {
     /// a;` reaches the part `a` where a classifier is wanted. Such a name
     /// is no missing import and no misspelling, and is not said to be.
     pub wrong_kind: Option<(ElementId, ElementKind)>,
+    /// What the name would reach had a feature of the type not redefined
+    /// it, and that feature.
+    pub redefined: Option<(ElementId, ElementId)>,
 }
 
 /// A successfully resolved reference (for go-to-definition etc.).
@@ -382,6 +385,14 @@ pub struct Workspace {
     /// enclosing transfer and not the one the connector's own type
     /// inherits -- which is why this is only set for a redefinition.
     redefining: bool,
+    /// The type whose features a name of something redefined is looked up
+    /// for: it has not lost what one of them redefines while that is being
+    /// named (KerML 8.2.3.5.1).
+    naming_redefined: Option<ElementId>,
+    /// Whether the name about to be looked up stands in the value of the
+    /// declaration it is looked up from, which is then as near as any other
+    /// (KerML 8.2.3.5.4).
+    in_value: bool,
     /// Relationships by the element they name at the end their
     /// association owns -- the way `Feature::typing` is read -- with the
     /// size of the model they were indexed from. Read through
@@ -447,6 +458,9 @@ pub struct Workspace {
     /// wrong kind of thing, with the kind it had to be: handed to the
     /// miss recorded next, which is that lookup's.
     wrong_kind: Option<(ElementId, ElementKind)>,
+    /// What a lookup passed over because it is redefined, with what
+    /// redefines it: the first of the last outermost one.
+    passed_over: Option<(ElementId, ElementId)>,
     /// The elements whose cached supertypes or semantic bases were
     /// worked out while a name was missing, and so are only as
     /// complete as the workspace was at the time.
@@ -511,6 +525,8 @@ impl Clone for Workspace {
             declared: self.declared.clone(),
             expressions: Vec::new(),
             redefining: false,
+            naming_redefined: None,
+            in_value: false,
             reverse: (0, HashMap::new()),
             in_progress: HashSet::new(),
             resolving: Vec::new(),
@@ -526,6 +542,7 @@ impl Clone for Workspace {
             depth: 0,
             misses: self.misses,
             wrong_kind: None,
+            passed_over: None,
             incomplete: self.incomplete.clone(),
             origin: self.root,
             imports: self.imports.clone(),
@@ -567,6 +584,8 @@ impl Workspace {
             declared: (0, HashMap::new()),
             expressions: Vec::new(),
             redefining: false,
+            naming_redefined: None,
+            in_value: false,
             reverse: (0, HashMap::new()),
             in_progress: HashSet::new(),
             resolving: Vec::new(),
@@ -582,6 +601,7 @@ impl Workspace {
             depth: 0,
             misses: 0,
             wrong_kind: None,
+            passed_over: None,
             incomplete: HashSet::new(),
             origin: root,
             imports: HashMap::new(),
@@ -1242,12 +1262,25 @@ impl Workspace {
     /// saying so. Such a name is not out of scope -- saying "an import
     /// would" bring it in is wrong -- and not misspelt; it names something
     /// that cannot stand there.
+    ///
+    /// Or because a feature of the type has redefined what it names, which is
+    /// then called otherwise there (KerML 8.3.3.1.10).
     pub fn wrong_kind_at(&self, file: usize, range: TextRange) -> Option<String> {
-        let (found, wanted) = self
+        let missed = self
             .unresolved
             .iter()
-            .find(|it| it.file == file && it.range == range)?
-            .wrong_kind?;
+            .find(|it| it.file == file && it.range == range)?;
+        if let (None, Some((gone, by))) = (missed.wrong_kind, missed.redefined) {
+            let whole = self.qualified_name_written(gone);
+            let whole = format!("write `{whole}` for what is redefined");
+            return Some(match self.model.name(by) {
+                Some(name) => format!(
+                    "`{name}` redefines it here, and that is its name: write `{name}`, or {whole}"
+                ),
+                None => format!("it is redefined here: {whole}"),
+            });
+        }
+        let (found, wanted) = missed.wrong_kind?;
         Some(format!(
             "it names `{}`, a `{}`, where only a `{}` can stand",
             self.qualified_name_written(found),

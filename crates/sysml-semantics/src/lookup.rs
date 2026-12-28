@@ -145,13 +145,17 @@ impl Workspace {
         if segments.is_empty() {
             return None;
         }
+        if self.depth == 0 {
+            self.passed_over = None;
+        }
         self.depth += 1;
         // Kept for the whole walk and put back afterwards: an import
         // resolving its own path is a reference of its own, written
         // where the import is rather than where the name that woke it
         // was.
         let outer = std::mem::replace(&mut self.origin, elem);
-        let exclude = Some(elem);
+        let in_value = std::mem::take(&mut self.in_value);
+        let exclude = (!in_value).then_some(elem);
         let found = self.resolve_segments(elem, segments, exclude).or_else(|| {
             // The declaration is kept out of the first walk so it cannot answer for
             // itself -- but that is about where the walk *ends*, and the name may
@@ -283,6 +287,7 @@ impl Workspace {
     ) {
         stats.unresolved += 1;
         let wrong_kind = self.wrong_kind.take();
+        let redefined = self.passed_over.take();
         // Read from the smallest node holding the name rather than the
         // whole file: rendering the file per miss made a file of many
         // unresolved names cost the square of its length.
@@ -312,6 +317,7 @@ impl Workspace {
             range,
             name,
             wrong_kind,
+            redefined,
         });
     }
     /// Record a resolved reference, and with it every earlier segment of
@@ -460,6 +466,29 @@ impl Workspace {
                 }
             }
             scope = self.model.owner(ns);
+        }
+        None
+    }
+    /// The feature of `ty` that redefines `inherited`, directly or through
+    /// others, so that `ty` has it no longer.
+    fn redefined_away(&mut self, ty: ElementId, inherited: ElementId) -> Option<ElementId> {
+        if !self.model.kind(inherited).is_a(ElementKind::Feature) {
+            return None;
+        }
+        for own in self.model.owned(ty).to_vec() {
+            if !self.model.kind(own).is_a(ElementKind::Feature) {
+                continue;
+            }
+            let mut open = self.redefined_by(own);
+            let mut seen = HashSet::new();
+            while let Some(it) = open.pop() {
+                if it == inherited {
+                    return Some(own);
+                }
+                if seen.insert(it) {
+                    open.extend(self.redefined_by(it));
+                }
+            }
         }
         None
     }
@@ -615,6 +644,28 @@ impl Workspace {
                         hits.push(hit);
                     }
                 }
+            }
+            // `inheritedMemberships` is `removeRedefinedFeatures(...)` (KerML
+            // 8.3.3.1.10): what a feature of the type stands in the place
+            // of is no member of it, under any name
+            // The standard's own libraries name by `redefines source` what a
+            // general of the type has already given another name.
+            let names_redefined = self.naming_redefined == Some(ns)
+                || self.naming_redefined.is_some() && self.in_library(self.origin);
+            if !names_redefined {
+                let mut left = Vec::new();
+                for hit in hits {
+                    match self.redefined_away(ns, hit) {
+                        // of an outermost lookup alone: the ones made on the
+                        // way say nothing of the name that was asked for
+                        Some(by) if self.depth <= 1 => {
+                            self.passed_over = self.passed_over.or(Some((hit, by)));
+                        }
+                        Some(_) => {}
+                        None => left.push(hit),
+                    }
+                }
+                hits = left;
             }
             if let Some(&most) = hits
                 .iter()

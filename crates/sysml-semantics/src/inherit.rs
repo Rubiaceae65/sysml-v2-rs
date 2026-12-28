@@ -131,11 +131,15 @@ impl Workspace {
                 ) {
                     continue;
                 }
+                let owner = self.model.owner(elem);
+                let owner = owner.filter(|_| part == SyntaxKind::REDEFINITION);
+                let outer = std::mem::replace(&mut self.naming_redefined, owner);
                 for t in targets {
                     if let Some(target) = self.resolve_from(elem, &t.segments) {
                         push_supertype(&mut supers, elem, target);
                     }
                 }
+                self.naming_redefined = outer;
             }
             // `perform vehicleMassTest.collectData { :>> param }` — the
             // performed/exhibited/included target contributes its members
@@ -371,6 +375,33 @@ impl Workspace {
         }
         self.supertypes.insert(elem, supers.clone());
         supers
+    }
+    /// What a feature redefines: what its declaration says, and for a
+    /// parameter of a behaviour or a step what stands at its place.
+    pub(crate) fn redefined_by(&mut self, elem: ElementId) -> Vec<ElementId> {
+        let mut found = Vec::new();
+        if let Some(node) = self.source.get(&elem).cloned() {
+            let owner = self.model.owner(elem);
+            let outer = std::mem::replace(&mut self.naming_redefined, owner);
+            for (part, targets) in relationship_parts(&node) {
+                if part != SyntaxKind::REDEFINITION {
+                    continue;
+                }
+                for target in targets {
+                    found.extend(self.resolve_from(elem, &target.segments));
+                }
+            }
+            self.naming_redefined = outer;
+        }
+        let owner = self.model.owner(elem).filter(|&it| {
+            let kind = self.model.kind(it);
+            (kind.is_a(ElementKind::Behavior) || kind.is_a(ElementKind::Step))
+                && !kind.is_a(ElementKind::InvocationExpression)
+        });
+        if let Some(owner) = owner.filter(|_| self.model.maybe(elem, "direction").is_some()) {
+            found.extend(self.redefined_by_position(elem, owner));
+        }
+        found
     }
     /// What a parameter of `owner` redefines by where it stands.
     ///

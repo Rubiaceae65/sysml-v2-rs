@@ -48,7 +48,7 @@ fn a_payload_a_transition_and_an_action_node_redefine_what_they_name() {
             "{DESK}state def Special :> Tray {{\n\
                entry action starts :>> begins accept placed :>> put : Put; then resting;\n\
                state resting;\n\
-               transition u :>> t first resting accept r :> k : Put then resting;\n\
+               transition u :>> t first resting accept r :> Tray::t::k : Put then resting;\n\
              }}\n"
         ),
     );
@@ -67,8 +67,9 @@ fn a_payload_a_transition_and_an_action_node_redefine_what_they_name() {
         panic!("no trigger")
     };
     let payload = sysml_model::payload_parameter(model, trigger[0]).unwrap();
-    // the `k` a transition inherits is the parameter of the other that takes
-    // what its trigger accepted (`TransitionUsage::namingFeature`)
+    // `k` of a transition is its parameter that takes what its trigger
+    // accepted (`TransitionUsage::namingFeature`). The one of `u` stands at
+    // its place and is called `r`, so the other has to be named whole
     let [subsetting] = model
         .owned(payload)
         .iter()
