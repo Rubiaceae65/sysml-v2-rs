@@ -97,6 +97,14 @@ and what the model has was held to it. What differed:
   name `x`, as `end x [1] part p;` did, whatever the end is; and `then ref
   snapshot s : O;`, `then individual s : O;` and `then snapshot part s : O;`
   declare one `s`, as the same words do without the `then`.
+- **What a redefinition names** is what a general of the type has, or what
+  stands around a general (KerML 8.2.3.5.1), and not what stands beside the
+  type: `requirement def R { require constraint :>> o; }` is refused, with the
+  name to write, `P::o`. The standard's own libraries name such features and
+  are read. Of two generals of which one has redefined the feature of the
+  other, the type is given that one's. A value of an enumeration, and any
+  variant, has what its definition has; the trigger of a transition is its
+  `accepter`.
 - **Two spellings, one thing.** `=>` is read as `crosses` is (SysML 8.2.2.1.2,
   KerML 8.2.2.7): `end part p => a.b;` lost its name and what it crosses. And
   `@n : M` as `metadata n : M` is (SysML 8.2.2.27): it was refused, or, with a

@@ -60,6 +60,7 @@ impl Workspace {
                     self.model.set(redefinition, "isImplied", Value::Bool(true));
                     self.model.set(end, "isImpliedIncluded", Value::Bool(true));
                     self.supertypes.clear();
+                    self.forget_redefinitions();
                 }
             }
         }
@@ -112,6 +113,7 @@ impl Workspace {
                     self.model
                         .set(feature, "isImpliedIncluded", Value::Bool(true));
                     self.supertypes.clear();
+                    self.forget_redefinitions();
                 }
             }
         }
@@ -236,6 +238,7 @@ impl Workspace {
                 self.model.set(subsetting, "isImplied", Value::Bool(true));
                 self.model.set(end, "isImpliedIncluded", Value::Bool(true));
                 self.supertypes.clear();
+                self.forget_redefinitions();
             }
         }
     }
@@ -280,6 +283,7 @@ impl Workspace {
                 // what a feature specializes was worked out and
                 // remembered while this pass was still deciding
                 self.supertypes.clear();
+                self.forget_redefinitions();
             }
         }
     }

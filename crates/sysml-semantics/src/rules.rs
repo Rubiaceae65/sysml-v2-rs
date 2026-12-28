@@ -3959,7 +3959,8 @@ mod tests {
     /// how a type stops inheriting what it has redefined, goes down with it.
     #[test]
     fn a_closure_answers_with_what_it_started_from() {
-        const CHAIN: &str = "part def Car {\n\tpart u;\n\tpart v :>> u;\n\tpart w :>> v;\n}\n";
+        const CHAIN: &str = "part def A { part u; }\npart def B :> A { part v :>> u; }\n\
+             part def Car :> B { part w :>> v; }\n";
         const WALK: &str =
             "ownedRedefinition.redefinedFeature->closure(ownedRedefinition.redefinedFeature)";
         // `w` redefines `v`, which redefines `u`: the walk answers with

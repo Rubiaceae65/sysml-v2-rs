@@ -2111,7 +2111,7 @@ fn a_kerml_relation_after_a_name_still_leaves_a_declaration() {
     ] {
         let text = format!(
             "package T {{\n\tclass C {{\n\t\tmember feature x {relation};\n\
-             \t\tfeature q :>> C::x;\n\t}}\n\tfeature f;\n}}\n"
+             \t\tfeature q :>> T::C::x;\n\t}}\n\tfeature f;\n}}\n"
         );
         let mut ws = Workspace::default();
         let file = ws.add_file("t.kerml", &text);

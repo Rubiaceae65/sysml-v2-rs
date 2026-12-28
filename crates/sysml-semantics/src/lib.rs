@@ -112,6 +112,9 @@ pub struct Unresolved {
     /// What the name would reach had a feature of the type not redefined
     /// it, and that feature.
     pub redefined: Option<(ElementId, ElementId)>,
+    /// What the name of something redefined would reach beside the type, where
+    /// no general of it has one of that name.
+    pub beside: Option<ElementId>,
 }
 
 /// A successfully resolved reference (for go-to-definition etc.).
@@ -272,6 +275,24 @@ struct File {
     /// and answering it by walking the whole model walks the standard
     /// library -- a great many elements -- per keystroke.
     elements: Vec<ElementId>,
+}
+
+/// What is worked out of an element while names are looked up, and may ask
+/// for itself again on the way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    Supertypes,
+    Redefined,
+}
+
+/// What the features of one type stand in the place of.
+#[derive(Clone, Debug, Default)]
+struct StandsIn {
+    /// Each feature that is redefined, and the one that says so, in order.
+    direct: Vec<(ElementId, ElementId)>,
+    /// A feature redefined directly or through others, and those that are
+    /// inherited and do it.
+    all: HashMap<ElementId, Vec<ElementId>>,
 }
 
 /// How a namespace's members are being accessed during lookup.
@@ -461,13 +482,22 @@ pub struct Workspace {
     /// What a lookup passed over because it is redefined, with what
     /// redefines it: the first of the last outermost one.
     passed_over: Option<(ElementId, ElementId)>,
+    /// What the last name of something redefined reaches beside the type; see
+    /// [`Unresolved::beside`].
+    beside: Option<ElementId>,
     /// The features of the standard's libraries that redefine by a name
     /// their type no longer has, each with what it names.
     lenient: Vec<(ElementId, ElementId)>,
     /// What a feature redefines, directly: see `redefined_by`.
     redefined: HashMap<ElementId, Vec<ElementId>>,
-    /// The features whose redefinitions are being worked out.
-    naming: HashSet<ElementId>,
+    /// What the features of a type stand in the place of: see `stands_in`.
+    stands_in: HashMap<ElementId, Rc<StandsIn>>,
+    /// What is being worked out, the outermost first: the supertypes of an
+    /// element, or what it redefines.
+    begun: Vec<(Asked, ElementId)>,
+    /// How far out in `begun` the outermost is that was asked for again and
+    /// had no answer yet; see `settled`.
+    leans: usize,
     /// The elements whose cached supertypes or semantic bases were
     /// worked out while a name was missing, and so are only as
     /// complete as the workspace was at the time.
@@ -550,9 +580,12 @@ impl Clone for Workspace {
             misses: self.misses,
             wrong_kind: None,
             passed_over: None,
+            beside: None,
             lenient: Vec::new(),
             redefined: HashMap::new(),
-            naming: HashSet::new(),
+            stands_in: HashMap::new(),
+            begun: Vec::new(),
+            leans: usize::MAX,
             incomplete: self.incomplete.clone(),
             origin: self.root,
             imports: self.imports.clone(),
@@ -612,9 +645,12 @@ impl Workspace {
             misses: 0,
             wrong_kind: None,
             passed_over: None,
+            beside: None,
             lenient: Vec::new(),
             redefined: HashMap::new(),
-            naming: HashSet::new(),
+            stands_in: HashMap::new(),
+            begun: Vec::new(),
+            leans: usize::MAX,
             incomplete: HashSet::new(),
             origin: root,
             imports: HashMap::new(),
@@ -1305,6 +1341,12 @@ impl Workspace {
                 ),
                 None => format!("it is redefined here: {whole}"),
             });
+        }
+        if let (None, Some(beside)) = (missed.wrong_kind, missed.beside) {
+            let whole = self.qualified_name_written(beside);
+            return Some(format!(
+                "a redefinition names what a general of the type has, and none has this: write `{whole}` for what stands beside the type"
+            ));
         }
         let (found, wanted) = missed.wrong_kind?;
         Some(format!(

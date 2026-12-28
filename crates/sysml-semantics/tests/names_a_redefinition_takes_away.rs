@@ -219,3 +219,116 @@ fn what_is_gone_takes_nothing_away() {
         assert_eq!(leads("m.kerml", &text, "q").as_deref(), expected, "{text}");
     }
 }
+
+/// "the basic name resolution processes is repeated with the general Type of
+/// each ownedSpecialization of the owningType ... If no resolution is found for
+/// any of these, then the overall resolution fails" (KerML 8.2.3.5.1): what
+/// stands beside the type is not what its feature redefines, and what is told
+/// has a name to write that is read.
+#[test]
+fn a_redefinition_names_what_a_general_has() {
+    let read = |text: &str| {
+        let mut ws = Workspace::new();
+        ws.add_file(
+            "lib.sysml",
+            "package L { part def G { attribute e; } attribute beside; }",
+        );
+        let file = ws.add_file("m.sysml", text);
+        ws.resolve_all();
+        let missed = ws.unresolved().first().map(|it| it.range);
+        missed.map(|range| ws.wrong_kind_at(file, range).unwrap_or_default())
+    };
+    let within = |body: &str| format!("package P {{ private import L::*; attribute o; {body} }}");
+    for body in [
+        "part def R { attribute :>> NAME; }",
+        "part def R { attribute o2; part q { attribute :>> NAME; } }",
+        "part def R :> G { attribute :>> NAME; }",
+        "part r { attribute n :>> NAME = 1; }",
+    ] {
+        let told = read(&within(&body.replace("NAME", "o"))).expect(body);
+        assert!(
+            told.contains("write `P::o` for what stands beside"),
+            "{body}: {told}"
+        );
+        assert_eq!(read(&within(&body.replace("NAME", "P::o"))), None, "{body}");
+    }
+    // around a general, and in it
+    for body in [
+        "part def R :> G { attribute :>> e; }",
+        "part def R :> G { attribute :>> G::e; }",
+        "part def R :> G { attribute :>> beside; }",
+        "part r : G { attribute n :>> e; }",
+        "part def H { attribute h; } part def R :> H { attribute :>> o; attribute :>> h; }",
+        "enum def E :> F { enum a { :>> rank = 1; } } attribute def F { attribute rank; }",
+        "variation part def V { attribute w; variant part a { attribute :>> w; } }",
+        // of a package, by the basic process
+        "attribute q :>> o;",
+    ] {
+        assert_eq!(read(&within(body)), None, "{body}");
+    }
+    // what the type has itself is not what it is given
+    let own = within("part def R { attribute mine; attribute n :>> mine; }");
+    assert!(read(&own).is_some());
+}
+
+/// `checkTransitionUsageTransitionFeatureSpecialization`: a trigger redefines
+/// `accepter` with no text that says so, and has its name.
+#[test]
+fn the_trigger_of_a_transition_is_its_accepter() {
+    let mut ws = Workspace::new();
+    let library = concat!(env!("CARGO_MANIFEST_DIR"), "/../sysml-stdlib/library");
+    ws.load_dir(std::path::Path::new(library)).unwrap();
+    let text = "package P { item def M; state def S { state a; state b;
+        transition t first a accept m : M then b { attribute w = accepter.m; }
+        attribute q = t.accepter; transition u first a then b { attribute v = accepter; } } }";
+    let file = ws.add_file("m.sysml", text);
+    ws.resolve_files(&[file]);
+    let missed: Vec<_> = ws
+        .unresolved()
+        .iter()
+        .filter(|it| it.file == file)
+        .collect();
+    assert_eq!(missed.len(), 0);
+    let mut led = Vec::new();
+    for it in ws.references() {
+        let at = usize::from(it.range.start())..usize::from(it.range.end());
+        if it.file == file && text[at.clone()].contains("accepter") {
+            led.push((&text[at], ws.qualified_name_of(it.target)));
+        }
+    }
+    let of = |it: &str| it.to_string();
+    for expected in [
+        ("accepter.m", of("P::S::t::accepter::m")),
+        ("t.accepter", of("P::S::t::accepter")),
+        // one that waits for nothing has the library's
+        ("accepter", of("Actions::TransitionAction::accepter")),
+    ] {
+        assert!(led.contains(&expected), "{expected:?} in {led:?}");
+    }
+}
+
+/// A type is asked once and not once for each way to it: forty diamonds, one
+/// on the other, have 2^40 ways from the last to the first, and every one
+/// redefines what the one above it has.
+#[test]
+fn stacked_diamonds_are_walked_once() {
+    let mut text = String::from("package P { classifier T0 { feature f0; feature other; } ");
+    for at in 1..=40 {
+        let above = at - 1;
+        text += &format!(
+            "classifier A{at} :> T{above} {{ feature f{at} :>> f{above}; }} classifier B{at} :> T{above}; "
+        );
+        text += &match at % 2 {
+            0 => format!("classifier T{at} :> A{at}, B{at}; "),
+            _ => format!("classifier T{at} :> B{at}, A{at}; "),
+        };
+    }
+    text += "classifier End :> T40 { feature k = f40; feature l = other; feature m = f0; } }";
+    let mut ws = Workspace::new();
+    let file = ws.add_file("m.kerml", &text);
+    ws.resolve_all();
+    let missed: Vec<&str> = ws.unresolved().iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(missed, ["f0"]);
+    let mut led = ws.references().iter().filter(|it| it.file == file);
+    assert!(led.any(|it| ws.qualified_name_of(it.target) == "P::A40::f40"));
+}

@@ -19,7 +19,7 @@ use crate::lookup::Reach;
 /// reads them.
 type Parts = Vec<(SyntaxKind, Vec<Target>)>;
 use crate::syntax::*;
-use crate::{push_supertype, reaches, Access, Workspace};
+use crate::{push_supertype, reaches, Access, Asked, Workspace};
 
 impl Workspace {
     /// Whether a feature specializes another, however far up.
@@ -85,8 +85,10 @@ impl Workspace {
         if !self.in_progress.insert(elem) {
             // this element's supertypes are already being computed —
             // break the specialization cycle
+            self.leans_on(Asked::Supertypes, elem);
             return Vec::new();
         }
+        self.begun.push((Asked::Supertypes, elem));
         let cut = self.misses;
         let refused = self.blocked;
         let mut supers = Vec::new();
@@ -234,6 +236,16 @@ impl Workspace {
         for target in implied {
             push_supertype(&mut supers, elem, target);
         }
+        // "If a Usage has an owningVariationDefinition, then it must directly
+        // or indirectly specialize that Definition", and the same for the
+        // usage it is a variant of (`checkUsageVariationDefinitionSpecialization`,
+        // `checkUsageVariationUsageSpecialization`): the values of an
+        // enumeration are of the enumeration.
+        if self.model.member_role(elem) == Some(Role::Variant) {
+            if let Some(of) = self.model.owner(elem) {
+                push_supertype(&mut supers, elem, of);
+            }
+        }
         // What an accept waits for is typed where the statement writes
         // it, `accept s : Sig`, and the payload it types has no syntax of
         // its own. Read from that statement whenever it is asked for,
@@ -362,6 +374,7 @@ impl Workspace {
             }
         }
         self.in_progress.remove(&elem);
+        self.begun.pop();
         if self.misses != cut {
             self.incomplete.insert(elem);
         }
@@ -384,20 +397,47 @@ impl Workspace {
         }
         // asked for again while it is being worked out: types that specialize
         // each other, and nothing is redefined by itself
-        if !self.naming.insert(elem) {
+        if self.begun.contains(&(Asked::Redefined, elem)) {
+            self.leans_on(Asked::Redefined, elem);
             return Vec::new();
         }
-        let (cut, refused) = (self.misses, self.blocked);
-        let found = self.names_as_redefined(elem);
-        self.naming.remove(&elem);
-        // an answer that leaned on nothing unfinished is one to keep
-        if self.naming.is_empty()
-            && self.in_progress.is_empty()
-            && (self.misses, self.blocked) == (cut, refused)
-        {
+        let (found, settled) = self.settled(|ws| {
+            ws.begun.push((Asked::Redefined, elem));
+            let found = ws.names_as_redefined(elem);
+            ws.begun.pop();
+            found
+        });
+        if settled {
             self.redefined.insert(elem, found.clone());
         }
         found
+    }
+    /// What `work` comes to, and whether that is the answer for good: it is
+    /// not where it leaned on something begun before it and not finished, or
+    /// on an import that was turned away.
+    ///
+    /// Kept at every depth and not at the outermost alone: worked out again
+    /// wherever it is met, what a feature redefines costs as much as there
+    /// are ways to it.
+    pub(crate) fn settled<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> (T, bool) {
+        let (at, refused) = (self.begun.len(), self.blocked);
+        let outer = std::mem::replace(&mut self.leans, usize::MAX);
+        let made = work(self);
+        let mine = std::mem::replace(&mut self.leans, outer);
+        if mine < at {
+            self.leans = outer.min(mine);
+        }
+        (made, mine >= at && self.blocked == refused)
+    }
+    /// Say that something begun was asked for again, and had no answer yet.
+    fn leans_on(&mut self, asked: Asked, elem: ElementId) {
+        let at = self.begun.iter().position(|it| *it == (asked, elem));
+        self.leans = self.leans.min(at.unwrap_or(0));
+    }
+    /// Forget what redefines what: something new does.
+    pub(crate) fn forget_redefinitions(&mut self) {
+        self.redefined.clear();
+        self.stands_in.clear();
     }
     fn names_as_redefined(&mut self, elem: ElementId) -> Vec<ElementId> {
         let mut found = Vec::new();
@@ -414,6 +454,13 @@ impl Workspace {
             }
             self.naming_redefined = outer;
         }
+        // what the standard implies is in the model and in no text: the
+        // trigger of a transition redefines `accepter`
+        let implied = self.model.owned(elem).iter().copied();
+        let implied = implied.filter(|&it| {
+            self.model.kind(it) == ElementKind::Redefinition && self.model.flag(it, "isImplied")
+        });
+        found.extend(implied.filter_map(|it| self.model.redefined_feature(it)));
         let owner = self.model.owner(elem).filter(|&it| {
             let kind = self.model.kind(it);
             (kind.is_a(ElementKind::Behavior) || kind.is_a(ElementKind::Step))

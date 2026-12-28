@@ -15,7 +15,9 @@ use sysml_model::{ElementId, ElementKind, Value, Vis};
 use sysml_syntax::{SyntaxKind, SyntaxNode, TextRange};
 
 use crate::syntax::*;
-use crate::{reaches, Access, Reference, ResolveStats, Unresolved, Workspace, MAX_INHERITANCE};
+use crate::{
+    reaches, Access, Reference, ResolveStats, StandsIn, Unresolved, Workspace, MAX_INHERITANCE,
+};
 
 /// How far a lookup may reach past a namespace's own members.
 ///
@@ -151,6 +153,7 @@ impl Workspace {
         }
         if self.depth == 0 {
             self.passed_over = None;
+            self.beside = None;
         }
         self.depth += 1;
         // Kept for the whole walk and put back afterwards: an import
@@ -194,6 +197,15 @@ impl Workspace {
             .filter(|&(hit, kind)| !self.model.kind(hit).is_a(kind));
         let found =
             found.filter(|&hit| expected.is_none_or(|kind| self.model.kind(hit).is_a(kind)));
+        // what stands beside the type is not redefined by its short name; what
+        // to write is told
+        if self.depth == 1 && found.is_none() && self.redefines_in(elem).is_some() {
+            let naming = self.naming_redefined.take();
+            let beside = self.resolve_segments(elem, segments, exclude);
+            self.naming_redefined = naming;
+            self.beside =
+                beside.filter(|&hit| expected.is_none_or(|kind| self.model.kind(hit).is_a(kind)));
+        }
         self.depth -= 1;
         // an outermost lookup's, for the miss recorded after it: the
         // lookups made on the way, for imports and the like, are not
@@ -292,6 +304,7 @@ impl Workspace {
         stats.unresolved += 1;
         let wrong_kind = self.wrong_kind.take();
         let redefined = self.passed_over.take();
+        let beside = self.beside.take().filter(|_| redefined.is_none());
         // Read from the smallest node holding the name rather than the
         // whole file: rendering the file per miss made a file of many
         // unresolved names cost the square of its length.
@@ -322,6 +335,7 @@ impl Workspace {
             name,
             wrong_kind,
             redefined,
+            beside,
         });
     }
     /// Record a resolved reference, and with it every earlier segment of
@@ -431,12 +445,62 @@ impl Workspace {
         self.chain = walked;
         Some(current)
     }
+    /// The type whose feature `elem` is, where what is being named is what
+    /// `elem` redefines.
+    fn redefines_in(&self, elem: ElementId) -> Option<ElementId> {
+        let owner = self.model.owner(elem)?;
+        (elem == self.origin
+            && self.naming_redefined == Some(owner)
+            && self.model.kind(owner).is_a(ElementKind::Type)
+            && !self.model.owning_member(elem))
+        .then_some(owner)
+    }
+    /// "the basic name resolution processes is repeated with the general Type
+    /// of each ownedSpecialization of the owningType considered in turn as the
+    /// local Namespace, until a resolution is found. If no resolution is found
+    /// for any of these, then the overall resolution fails" (KerML 8.2.3.5.1).
+    ///
+    /// The generals are asked together for what they give the type, which
+    /// leaves out what one of them has redefined of another; then what stands
+    /// around each, in turn.
+    fn redefined_in_a_general(
+        &mut self,
+        ty: ElementId,
+        name: &str,
+        exclude: Option<ElementId>,
+    ) -> Option<ElementId> {
+        let reach = Reach::all(Access::Inherited).excluding(exclude);
+        if let Some(given) = self.inherited(ty, name, reach, &mut Walked::new()) {
+            return Some(given);
+        }
+        for general in self.supertypes_of(ty) {
+            let mut around = self.model.owner(general);
+            while let Some(scope) = around {
+                let reach = Reach::all(Access::Internal).excluding(exclude);
+                if let Some(hit) = self.lookup(scope, name, reach) {
+                    return Some(hit);
+                }
+                around = self.model.owner(scope);
+            }
+        }
+        // a type that nothing is general to, without the standard's library:
+        // the global namespace is around it too
+        let reach = Reach::all(Access::Internal).excluding(exclude);
+        self.lookup(self.root, name, reach)
+    }
     fn resolve_first_segment(
         &mut self,
         elem: ElementId,
         name: &str,
         exclude: Option<ElementId>,
     ) -> Option<ElementId> {
+        if let Some(ty) = self.redefines_in(elem) {
+            let found = self.redefined_in_a_general(ty, name, exclude);
+            // The standard's own libraries name what stands beside the type
+            if found.is_some() || !self.in_standard_library(elem) {
+                return found;
+            }
+        }
         // Connector/association ends resolve against the connector's own
         // ends, then the types those ends relate, then the enclosing scope;
         // members inherited through the container's typing come last (so a
@@ -511,11 +575,11 @@ impl Workspace {
             return None;
         }
         if self.naming_redefined != Some(ty) {
-            let older = self.all_redefined(inherited);
-            for own in self.features_of(ty) {
-                let direct = self.redefined_by(own);
-                if direct.iter().any(|it| older.contains(it)) {
-                    return Some(own);
+            let own = self.stands_in(ty);
+            if !own.direct.is_empty() {
+                let older = self.all_redefined(inherited);
+                if let Some((_, by)) = own.direct.iter().find(|it| older.contains(&it.0)) {
+                    return Some(*by);
                 }
             }
         }
@@ -525,18 +589,44 @@ impl Workspace {
             if !seen.insert(general) {
                 continue;
             }
-            for other in self.features_of(general) {
-                if other != inherited
-                    && self.visibility(other) != Vis::Private
-                    && self.all_redefined(other).contains(&inherited)
-                    && self.still_reaches(ty, other)
-                {
+            let others = self.stands_in(general);
+            for &other in others.all.get(&inherited).into_iter().flatten() {
+                if self.still_reaches(ty, other) {
                     return Some(other);
                 }
             }
             open.extend(self.supertypes_of(general));
         }
         None
+    }
+    /// What the features `ty` owns stand in the place of, worked out once: a
+    /// lookup asks it of every general of a type.
+    fn stands_in(&mut self, ty: ElementId) -> Rc<StandsIn> {
+        if let Some(known) = self.stands_in.get(&ty) {
+            return known.clone();
+        }
+        let (made, settled) = self.settled(|ws| {
+            let mut made = StandsIn::default();
+            for own in ws.features_of(ty) {
+                let direct = ws.redefined_by(own);
+                if direct.is_empty() {
+                    continue;
+                }
+                made.direct.extend(direct.iter().map(|&it| (it, own)));
+                if ws.visibility(own) != Vis::Private {
+                    for older in ws.all_redefined(own) {
+                        if older != own {
+                            made.all.entry(older).or_default().push(own);
+                        }
+                    }
+                }
+            }
+            Rc::new(made)
+        });
+        if settled {
+            self.stands_in.insert(ty, made.clone());
+        }
+        made
     }
     /// Whether `feature` comes down to `ty` by a way on which no type has put
     /// a feature of its own in its place: one that is gone takes nothing away.
@@ -552,10 +642,8 @@ impl Workspace {
             if !seen.insert(general) {
                 continue;
             }
-            let replaced = self.features_of(general).into_iter().any(|own| {
-                let direct = self.redefined_by(own);
-                direct.iter().any(|it| older.contains(it))
-            });
+            let own = self.stands_in(general);
+            let replaced = own.direct.iter().any(|it| older.contains(&it.0));
             if !replaced {
                 open.extend(self.supertypes_of(general));
             }
@@ -674,6 +762,66 @@ impl Workspace {
         guard.insert(asked, found);
         found
     }
+    /// What the generals of `ns` give it under `name`, all of them together.
+    fn inherited(
+        &mut self,
+        ns: ElementId,
+        name: &str,
+        reach: Reach,
+        guard: &mut Walked,
+    ) -> Option<ElementId> {
+        // Two supertypes may both answer to the name, and one of
+        // their answers may be a refinement of the other's --
+        // `classifier C specializes A, B` where `B` redefines
+        // `A::f`. The refinement is the member, whichever order the
+        // supertypes happen to be written in, so the answer is the
+        // candidate no other candidate specializes.
+        let mut hits = Vec::new();
+        for sup in self.supertypes_of(ns) {
+            if let Some(hit) = self.lookup_guarded(sup, name, reach, guard) {
+                if !hits.contains(&hit) {
+                    hits.push(hit);
+                }
+            }
+        }
+        // `inheritedMemberships` is `removeRedefinedFeatures(...)` (KerML
+        // 8.3.3.1.10): what a feature of the type stands in the place
+        // of is no member of it, under any name
+        let (mut left, mut gone) = (Vec::new(), Vec::new());
+        for hit in hits {
+            match self.redefined_away(ns, hit) {
+                None => left.push(hit),
+                Some(by) => gone.push((hit, by)),
+            }
+        }
+        if left.is_empty() && !gone.is_empty() {
+            // The standard's own libraries name by `redefines source`
+            // what a general of the type has given another name
+            if self.naming_redefined.is_some() && self.in_standard_library(self.origin) {
+                for (hit, _) in gone {
+                    self.lenient.push((self.origin, hit));
+                    left.push(hit);
+                }
+            } else if self.depth <= 1 {
+                // of an outermost lookup alone: the ones made on the way
+                // say nothing of the name that was asked for
+                self.passed_over = self.passed_over.or(gone.first().copied());
+            }
+        }
+        hits = left;
+        if let Some(&most) = hits
+            .iter()
+            .find(|&&hit| {
+                !hits
+                    .iter()
+                    .any(|&other| other != hit && reaches(&self.model, other, hit))
+            })
+            .or(hits.first())
+        {
+            return Some(most);
+        }
+        None
+    }
 
     fn lookup_walk(
         &mut self,
@@ -724,57 +872,8 @@ impl Workspace {
                 Access::Internal | Access::Inherited => Access::Inherited,
                 Access::External => Access::External,
             };
-            // Two supertypes may both answer to the name, and one of
-            // their answers may be a refinement of the other's --
-            // `classifier C specializes A, B` where `B` redefines
-            // `A::f`. The refinement is the member, whichever order the
-            // supertypes happen to be written in, so the answer is the
-            // candidate no other candidate specializes.
-            let mut hits = Vec::new();
-            for sup in self.supertypes_of(ns) {
-                if let Some(hit) =
-                    self.lookup_guarded(sup, name, reach.narrowed_to(sub_access), guard)
-                {
-                    if !hits.contains(&hit) {
-                        hits.push(hit);
-                    }
-                }
-            }
-            // `inheritedMemberships` is `removeRedefinedFeatures(...)` (KerML
-            // 8.3.3.1.10): what a feature of the type stands in the place
-            // of is no member of it, under any name
-            let (mut left, mut gone) = (Vec::new(), Vec::new());
-            for hit in hits {
-                match self.redefined_away(ns, hit) {
-                    None => left.push(hit),
-                    Some(by) => gone.push((hit, by)),
-                }
-            }
-            if left.is_empty() && !gone.is_empty() {
-                // The standard's own libraries name by `redefines source`
-                // what a general of the type has given another name
-                if self.naming_redefined.is_some() && self.in_standard_library(self.origin) {
-                    for (hit, _) in gone {
-                        self.lenient.push((self.origin, hit));
-                        left.push(hit);
-                    }
-                } else if self.depth <= 1 {
-                    // of an outermost lookup alone: the ones made on the way
-                    // say nothing of the name that was asked for
-                    self.passed_over = self.passed_over.or(gone.first().copied());
-                }
-            }
-            hits = left;
-            if let Some(&most) = hits
-                .iter()
-                .find(|&&hit| {
-                    !hits
-                        .iter()
-                        .any(|&other| other != hit && reaches(&self.model, other, hit))
-                })
-                .or(hits.first())
-            {
-                return Some(most);
+            if let Some(hit) = self.inherited(ns, name, reach.narrowed_to(sub_access), guard) {
+                return Some(hit);
             }
         }
         // imported members: all imports apply inside the namespace itself,
@@ -1087,8 +1186,11 @@ impl Workspace {
         let Some(node) = self.source.get(&elem) else {
             // what a transition does on its way across is reached as its
             // `effect`, `t.effect`, whatever it performs
-            if sysml_model::transition_role(&self.model, elem) == Some("effect") {
-                return Some("effect".to_string());
+            // and what it waits for as its `accepter`, `t.accepter`
+            match sysml_model::transition_role(&self.model, elem) {
+                Some("effect") => return Some("effect".to_string()),
+                Some("trigger") => return Some("accepter".to_string()),
+                _ => {}
             }
             // A parameter the standard implies has no syntax to read.
             // `ReferenceUsage::namingFeature` -- "if this ReferenceUsage is the
