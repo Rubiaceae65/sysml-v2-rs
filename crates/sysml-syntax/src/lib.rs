@@ -24,6 +24,7 @@ pub mod ast;
 pub mod fmt;
 mod kind;
 mod lexer;
+mod misplaced;
 mod parser;
 mod reserved;
 

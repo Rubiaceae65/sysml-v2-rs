@@ -28,6 +28,17 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 An end that names itself is read behind `first .. then`, a bare `then` and
 `connect .. to`.
 
+### A body holds what its production gives
+
+`sysmlv2-syntax`
+
+The members of every body were read alike: `enum def E { part def P; }`, a
+`transition` in a package, a `filter` or an `accept` in a part, a result in a
+requirement and anything at all between the braces of an alias were models.
+Each is refused at its first word now, in SysML. What a constraint of the
+standard already refuses where it stands is left to it, and the top of a file
+is not asked.
+
 ### A path may stand behind `->`
 
 `sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`

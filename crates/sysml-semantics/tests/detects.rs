@@ -180,8 +180,8 @@ const REJECTED: &[(&str, &str, &[&str])] = &[
         &["validateVariantMembershipOwningNamespace"],
     ),
     (
-        "an enumeration is a variation, so what it owns must be variants",
-        "package P {\n\tenum def E {\n\t\tpart inside;\n\t}\n}\n",
+        "what a variation owns must be variants",
+        "package P {\n\tvariation part def E {\n\t\tpart inside;\n\t}\n}\n",
         &["validateDefinitionVariationOwnedFeatureMembership"],
     ),
     (

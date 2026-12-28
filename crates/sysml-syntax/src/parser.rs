@@ -111,6 +111,10 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
             .map_or(0, |last| last + 1);
         errors.insert(at, found);
     }
+    // Where the text is broken, what stands where is not what was meant
+    if errors.is_empty() && dialect == crate::Dialect::SysML {
+        errors = crate::misplaced::misplaced(&root);
+    }
     Parse {
         green,
         errors,

@@ -3230,13 +3230,13 @@ fn a_focused_check_answers_as_the_whole_project_does_of_its_file() {
     let dir = scratch("sysml-mcp-focus-rules");
     std::fs::write(
         dir.join("base.sysml"),
-        "package Base {\n    part def Vehicle { in attribute fuel; }\n    join j;\n}\n",
+        "package Base {\n    part def Vehicle { in attribute fuel; }\n    part b { objective o1; }\n}\n",
     )
     .unwrap();
     let car = dir.join("car.sysml");
     let edited = "package Car {\n    private import Base::*;\n    \
                   part def Truck :> Vehicle { out attribute :>> fuel; }\n    \
-                  part t : Truck { objective o2; }\n    join k;\n}\n";
+                  part t : Truck { objective o2; }\n}\n";
     std::fs::write(&car, "package Car;\n").unwrap();
     let path = car.to_str().unwrap();
     let library = library();
