@@ -1599,6 +1599,10 @@ fn hands_over_sequence(
 /// Whether what is invoked, or constructed, is written with a path: `a.f()`,
 /// `new a.f()`.
 fn invokes_a_chain(written: &SyntaxNode) -> bool {
+    // `a->p.f()` as well
+    if written.kind() == SyntaxKind::ARROW_EXPR {
+        return has_token(written, SyntaxKind::DOT);
+    }
     let of = |node: &SyntaxNode| {
         node.children()
             .find(|it| !it.kind().is_trivia() && it.kind() != SyntaxKind::ARG_LIST)
@@ -1662,7 +1666,8 @@ fn invoked(written: &SyntaxNode) -> Option<(ElementKind, Option<String>)> {
                 .find(|token| matches!(token.kind(), IDENT | UNRESTRICTED_NAME))
                 .map(|token| token.text().to_string());
             // a path is what it says, whatever its first name is
-            let named = named.filter(|_| !has_token(written, COLON_COLON));
+            let named =
+                named.filter(|_| !has_token(written, COLON_COLON) && !has_token(written, DOT));
             // `FunctionOperationExpression : InvocationExpression =
             // PrimaryArgumentMember '->' InstantiatedTypeMember ...` --
             // `xs->minimize{ ... }` invokes what it names, and only

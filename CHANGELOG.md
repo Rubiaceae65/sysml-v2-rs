@@ -22,7 +22,6 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 | `bind a = n references b;` | `n` resolves to nothing | `bind a = b;` |
 | `bind n references a = b;` | a binding is binary | `bind a = b;` |
 | `f(P::x = 1)` | expected `)` | `f(x = 1)` |
-| `a->p.f()`, a chain behind an arrow | `a::p::f` resolves to nothing | `p.f(a)` |
 | `= hastype T`, an operator without its first operand | expected the value | the operand before it |
 | `end x [1] first a then b;`, a cross feature before a word that relates | expected `;` or `{` | `end first a then b;`, without the cross feature |
 
@@ -36,6 +35,7 @@ An end that names itself is read behind `first .. then`, a bare `then` and
 `xs->ControlFunctions::reduce '+'` was refused. What an invocation
 instantiates is `[QualifiedName]` (KerML 8.2.5.8.2), behind an arrow as
 before a parenthesis; every step is looked up and told of.
+So is a chain, `a->p.f(b)`: it invokes what `p.f(a, b)` does.
 
 ### An element is of the metaclass its production makes, and has what is said of it
 

@@ -162,15 +162,19 @@ impl Workspace {
                 self.try_set(membership, "memberElement", Value::Ref(target));
             }
             // or the chain it owns, `a.f(x)`: each step looked up with what is
-            // in front of it
-            let chain = self.model.owned(elem).first().copied().filter(|&it| {
+            // in front of it. Behind an arrow it stands after the first argument
+            let chain = self.model.owned(elem).iter().copied().find(|&it| {
                 self.model.kind(it) == ElementKind::Feature
                     && self.model.owning_member(it)
                     && standing.is_none()
                     && !asks_about_a_type
                     && !chains
             });
-            let callee = self.source.get(&elem).and_then(invoked_by_name);
+            // behind an arrow the path is written in the expression itself
+            let callee = self.source.get(&elem).and_then(|it| match it.kind() {
+                SyntaxKind::ARROW_EXPR => Some(it.clone()),
+                _ => invoked_by_name(it),
+            });
             if let Some((chain, callee)) = chain.zip(callee) {
                 let (segments, steps) = (operand_segments(&callee), operand_chain_steps(&callee));
                 let reached = self.chain_steps(elem, &segments, &steps);

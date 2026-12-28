@@ -2722,6 +2722,18 @@ impl Parser<'_> {
                             self.bump();
                             self.bump();
                         }
+                        // `a->p.f(b)`: `InstantiatedTypeMember = ... |
+                        // OwnedFeatureChainMember`. What it takes stands
+                        // behind the whole path
+                        let mut path = 0;
+                        while self.nth(path) == DOT && self.nth_is_name(path + 1) {
+                            path += 2;
+                        }
+                        if matches!(self.nth(path), L_PAREN | L_BRACE) || self.nth_is_name(path) {
+                            for _ in 0..path {
+                                self.bump();
+                            }
+                        }
                     } else {
                         self.error("expected a function name after `->`");
                     }

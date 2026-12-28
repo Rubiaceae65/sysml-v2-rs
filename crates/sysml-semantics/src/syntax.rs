@@ -215,6 +215,10 @@ pub(crate) fn operand_name_tokens(
     operand
         .descendants_with_tokens()
         .filter_map(|e| e.into_token())
+        // `a->p.f(b)` writes the path in itself, beside `a` and `b`
+        .filter(move |token| {
+            operand.kind() != SyntaxKind::ARROW_EXPR || token.parent().as_ref() == Some(operand)
+        })
         .filter(move |token| {
             !token
                 .parent_ancestors()
