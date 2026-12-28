@@ -194,6 +194,7 @@ impl Workspace {
                 .collect();
             self.unresolved.retain(|u| !touched.contains(&u.file));
             self.references.retain(|r| !touched.contains(&r.file));
+            self.beside_the_type.retain(|it| !touched.contains(&it.0));
             // every element of these files is about to be resolved
             whole.extend(touched.iter().copied());
             self.settled.extend(touched);

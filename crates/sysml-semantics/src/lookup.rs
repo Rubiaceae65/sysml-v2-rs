@@ -203,15 +203,28 @@ impl Workspace {
             .filter(|&(hit, kind)| !self.model.kind(hit).is_a(kind));
         let found =
             found.filter(|&hit| expected.is_none_or(|kind| self.model.kind(hit).is_a(kind)));
-        // what stands beside the type is not redefined by its short name; what
-        // to write is told
-        if self.depth == 1 && found.is_none() && self.redefines_in(elem).is_some() {
-            let naming = self.naming_redefined.take();
-            let beside = self.resolve_segments(elem, segments, exclude);
-            self.naming_redefined = naming;
-            self.beside =
-                beside.filter(|&hit| expected.is_none_or(|kind| self.model.kind(hit).is_a(kind)));
-        }
+        // The published models redefine what stands beside the type (`ref part
+        // :>> driver;` in a definition that specializes nothing), which the
+        // clause refuses. Where it finds nothing, the name is looked up as any
+        // other is, from where it is written, and that is told: one who meant
+        // an inherited feature and mistyped has redefined a neighbour.
+        let found = match found.is_none() && self.redefines_in(elem).is_some() {
+            false => found,
+            true => {
+                let naming = self.naming_redefined.take();
+                let beside = self.resolve_segments(elem, segments, exclude);
+                let past =
+                    beside.filter(|&hit| self.leads_past_itself(elem, segments, hit, in_value));
+                self.naming_redefined = naming;
+                let beside = beside.filter(|&hit| {
+                    past.is_none() && expected.is_none_or(|kind| self.model.kind(hit).is_a(kind))
+                });
+                if self.depth == 1 {
+                    self.beside = beside;
+                }
+                beside
+            }
+        };
         if self.depth == 1 && past.is_some() {
             self.past_itself = past;
         }
@@ -409,7 +422,6 @@ impl Workspace {
                 name,
                 wrong_kind: None,
                 redefined: None,
-                beside: None,
                 past_itself: None,
                 unread: true,
             });
@@ -427,7 +439,6 @@ impl Workspace {
         let wrong_kind = self.wrong_kind.take();
         let redefined = self.passed_over.take();
         let past_itself = self.past_itself.take();
-        let beside = self.beside.take().filter(|_| redefined.is_none());
         // Read from the smallest node holding the name rather than the
         // whole file: rendering the file per miss made a file of many
         // unresolved names cost the square of its length.
@@ -458,7 +469,6 @@ impl Workspace {
             name,
             wrong_kind,
             redefined,
-            beside,
             past_itself,
             unread: false,
         });
@@ -481,6 +491,11 @@ impl Workspace {
         // walks no qualified name leaves the last one's steps behind, and
         // paired with these ranges they made `approved` in `(as A::T)
         // .approved` a mention of `A`
+        // of the standard's own libraries nobody is told: nobody can write them
+        // in another way
+        if self.beside.take() == Some(target) && !self.in_standard_library(from) {
+            self.beside_the_type.push((file, range, target));
+        }
         let walked = std::mem::take(&mut self.chain);
         let walked = match walked.last() == Some(&target) {
             true => walked,
@@ -605,9 +620,12 @@ impl Workspace {
     /// local Namespace, until a resolution is found. If no resolution is found
     /// for any of these, then the overall resolution fails" (KerML 8.2.3.5.1).
     ///
-    /// The generals are asked together for what they give the type, which
-    /// leaves out what one of them has redefined of another; then what stands
-    /// around each, in turn.
+    /// Where several generals have the name, the one that refines the others is
+    /// meant, whatever their order: so the published export of the standard's
+    /// libraries reads `self` in `ref port :>> participant : Port { ref a :>>
+    /// self; }`. Then each in turn, whole: what it has and inherits, and what
+    /// stands around it. So a feature is found in the second general that the
+    /// first has redefined.
     fn redefined_in_a_general(
         &mut self,
         ty: ElementId,
@@ -619,7 +637,7 @@ impl Workspace {
             return Some(given);
         }
         for general in self.supertypes_of(ty) {
-            let mut around = self.model.owner(general);
+            let mut around = Some(general);
             while let Some(scope) = around {
                 let reach = Reach::all(Access::Internal).excluding(exclude);
                 if let Some(hit) = self.lookup(scope, name, reach) {
@@ -640,11 +658,7 @@ impl Workspace {
         exclude: Option<ElementId>,
     ) -> Option<ElementId> {
         if let Some(ty) = self.redefines_in(elem) {
-            let found = self.redefined_in_a_general(ty, name, exclude);
-            // The standard's own libraries name what stands beside the type
-            if found.is_some() || !self.in_standard_library(elem) {
-                return found;
-            }
+            return self.redefined_in_a_general(ty, name, exclude);
         }
         // Connector/association ends resolve against the connector's own
         // ends, then the types those ends relate, then the enclosing scope;
@@ -937,6 +951,15 @@ impl Workspace {
             match self.redefined_away(ns, hit) {
                 None => left.push(hit),
                 Some(by) => gone.push((hit, by)),
+            }
+        }
+        // A parameter without a name redefines one by where it stands, and is
+        // called as that is: `shoot.image` of `action shoot : Shoot { in item; }`
+        if left.is_empty() {
+            for &(_, by) in &gone {
+                if self.is_called_by_its_position(by, name) {
+                    return Some(by);
+                }
             }
         }
         if left.is_empty() && !gone.is_empty() {
@@ -1323,6 +1346,23 @@ impl Workspace {
         }
         names.extend(self.model.own_short_name(elem).map(String::from));
         names
+    }
+    /// Whether a feature that says no name, and nothing it redefines, is called
+    /// `name` by what it redefines without saying so.
+    fn is_called_by_its_position(&mut self, elem: ElementId, name: &str) -> bool {
+        let mut seen = vec![elem];
+        let mut elem = elem;
+        while self.member_names(elem).is_empty() {
+            let Some(&first) = self.redefined_by(elem).first() else {
+                return false;
+            };
+            if seen.contains(&first) {
+                return false;
+            }
+            seen.push(first);
+            elem = first;
+        }
+        elem != seen[0] && self.member_name_matches(elem, name)
     }
     /// Whether a usage without a name is called as what it refers to
     /// (`namingFeature` of `PerformActionUsage`, of a `ConstraintUsage` in a

@@ -111,8 +111,8 @@ fn the_name_to_write_instead_is_told() {
             "`h` redefines it here, and that is its name: write `h`, or write `P::A::f` for what is redefined",
         ),
         (
-            "behavior B :> A { in feature : A; feature k = f; }",
-            "it is redefined here: write `P::A::f` for what is redefined",
+            "behavior B :> A { in feature : A; in feature h :>> g; feature k = g; }",
+            "`h` redefines it here, and that is its name: write `h`, or write `P::A::g` for what is redefined",
         ),
     ] {
         let mut ws = Workspace::new();
@@ -135,6 +135,7 @@ fn only_the_standard_names_what_is_gone() {
     ws.load_dir(std::path::Path::new(library)).unwrap();
     ws.resolve_all();
     assert_eq!(ws.unresolved().len(), 0);
+    assert_eq!(ws.redefined_beside_the_type(), []);
     let named: Vec<(String, String)> = ws
         .redefined_by_a_name_that_is_gone()
         .into_iter()
@@ -221,10 +222,9 @@ fn what_is_gone_takes_nothing_away() {
 }
 
 /// "the basic name resolution processes is repeated with the general Type of
-/// each ownedSpecialization of the owningType ... If no resolution is found for
-/// any of these, then the overall resolution fails" (KerML 8.2.3.5.1): what
-/// stands beside the type is not what its feature redefines, and what is told
-/// has a name to write that is read.
+/// each ownedSpecialization of the owningType ..." (KerML 8.2.3.5.1). Who means
+/// what stands beside the type is told the name to write, and of that name
+/// nothing is told.
 #[test]
 fn a_redefinition_names_what_a_general_has() {
     let read = |text: &str| {
@@ -235,8 +235,9 @@ fn a_redefinition_names_what_a_general_has() {
         );
         let file = ws.add_file("m.sysml", text);
         ws.resolve_all();
-        let missed = ws.unresolved().first().map(|it| it.range);
-        missed.map(|range| ws.wrong_kind_at(file, range).unwrap_or_default())
+        assert!(ws.unresolved().is_empty(), "{text}: {:?}", ws.unresolved());
+        let told = ws.findings(&[file]).collisions;
+        told.first().map(|it| it.what.clone())
     };
     let within = |body: &str| format!("package P {{ private import L::*; attribute o; {body} }}");
     for body in [
@@ -247,7 +248,7 @@ fn a_redefinition_names_what_a_general_has() {
     ] {
         let told = read(&within(&body.replace("NAME", "o"))).expect(body);
         assert!(
-            told.contains("write `P::o` for what stands beside"),
+            told.contains("write `P::o` where that is meant"),
             "{body}: {told}"
         );
         assert_eq!(read(&within(&body.replace("NAME", "P::o"))), None, "{body}");
@@ -357,4 +358,105 @@ fn stacked_diamonds_are_walked_once() {
     assert_eq!(missed, ["f0"]);
     let mut led = ws.references().iter().filter(|it| it.file == file);
     assert!(led.any(|it| ws.qualified_name_of(it.target) == "P::A40::f40"));
+}
+
+/// What the redefinition in `text` names, whether it is told to stand beside
+/// the type, and how many names are missed.
+fn redefines(text: &str, name: &str) -> (Option<String>, usize, usize) {
+    let mut ws = Workspace::new();
+    let file = ws.add_file("m.sysml", text);
+    ws.resolve_all();
+    let at = text.rfind(&format!(":>> {name}")).unwrap() + 4;
+    let named = ws
+        .references()
+        .iter()
+        .find(|it| it.file == file && usize::from(it.range.start()) == at)
+        .map(|it| ws.qualified_name_of(it.target));
+    (
+        named,
+        ws.redefined_beside_the_type().len(),
+        ws.unresolved().len(),
+    )
+}
+
+/// "the basic name resolution processes is repeated with the general Type of
+/// each ownedSpecialization of the owningType considered in turn as the local
+/// Namespace" (KerML 8.2.3.5.1). What the published models name so and no
+/// general has is found as any other name is, and told.
+#[test]
+fn a_redefinition_asks_the_generals_and_then_what_stands_beside() {
+    for (text, name, leads, told) in [
+        // a general has it, though a neighbour does as well
+        (
+            "package P { part x; part def A { part x; } part def B :> A { part :>> x; } }",
+            "x",
+            Some("P::A::x"),
+            0,
+        ),
+        // it stands around a general, and not around the type
+        (
+            "package P { package Q { part def L { attribute t; } part w { part l : L; } }
+                part v :> Q::w { part m :>> l { attribute :>> L::t; } } }",
+            "L::t",
+            Some("P::Q::L::t"),
+            0,
+        ),
+        // the first general has redefined it, and the second has it
+        (
+            "package P { port def A { in item x; } port def B :> A { in item y :>> x; }
+                part def C { port p : A; } part c : C { port q : B :>> p { in item z :>> x; } } }",
+            "x",
+            Some("P::A::x"),
+            0,
+        ),
+        // no general has it
+        (
+            "package P { part driver; occurrence def I { ref part :>> driver; } }",
+            "driver",
+            Some("P::driver"),
+            1,
+        ),
+        // nor has anything beside the type
+        (
+            "package P { part driver; occurrence def I { ref part :>> drivr; } }",
+            "drivr",
+            None,
+            0,
+        ),
+        // and nothing is redefined by itself
+        (
+            "package P { occurrence def I { ref part :>> driver; } }",
+            "driver",
+            None,
+            0,
+        ),
+    ] {
+        let missed = usize::from(leads.is_none());
+        assert_eq!(
+            redefines(text, name),
+            (leads.map(str::to_string), told, missed),
+            "{text}"
+        );
+    }
+}
+
+/// A parameter without a name is called as what it redefines by its place.
+#[test]
+fn a_parameter_without_a_name_has_the_name_of_what_it_redefines() {
+    for (inside, path, missed) in [
+        ("in item;", "shoot.image", None),
+        ("in item; out item;", "shoot.picture", None),
+        ("in item other;", "shoot.other", None),
+        ("in item other;", "shoot.image", Some("shoot.image")),
+    ] {
+        let text = format!(
+            "package P {{ item def I; action def Shoot {{ in image : I; out picture : I; }}
+                action a {{ action shoot : Shoot {{ {inside} }} bind {path} = {path}; }} }}"
+        );
+        let mut ws = Workspace::new();
+        ws.add_file("m.sysml", &text);
+        ws.resolve_all();
+        let told: Vec<_> = ws.unresolved().iter().map(|it| it.name.as_str()).collect();
+        assert_eq!(told.first().copied(), missed, "{text}: {told:?}");
+    }
 }

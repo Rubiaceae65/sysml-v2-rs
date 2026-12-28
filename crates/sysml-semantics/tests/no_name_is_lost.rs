@@ -261,7 +261,9 @@ fn a_loop_with_a_name_owns_the_body_it_repeats() {
                     .collect::<Vec<_>>()
             };
             assert_eq!(of(""), of("action l "), "{node}{end}");
-            assert!(of("action l ").iter().any(|it| it.1.as_deref() == Some("s")));
+            assert!(of("action l ")
+                .iter()
+                .any(|it| it.1.as_deref() == Some("s")));
         }
     }
 }

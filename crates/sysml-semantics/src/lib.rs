@@ -112,9 +112,6 @@ pub struct Unresolved {
     /// What the name would reach had a feature of the type not redefined
     /// it, and that feature.
     pub redefined: Option<(ElementId, ElementId)>,
-    /// What the name of something redefined would reach beside the type, where
-    /// no general of it has one of that name.
-    pub beside: Option<ElementId>,
     /// What stands further out under the name of the very declaration that
     /// says it.
     pub past_itself: Option<ElementId>,
@@ -152,7 +149,8 @@ pub struct Findings {
     /// References that resolve to nothing.
     pub names: Vec<Finding>,
     /// Root packages of the model declared under a name the standard
-    /// library has already taken.
+    /// library has already taken, and redefinitions of what no general of the
+    /// type has.
     pub collisions: Vec<Finding>,
 }
 
@@ -488,9 +486,12 @@ pub struct Workspace {
     /// What a lookup passed over because it is redefined, with what
     /// redefines it: the first of the last outermost one.
     passed_over: Option<(ElementId, ElementId)>,
-    /// What the last name of something redefined reaches beside the type; see
-    /// [`Unresolved::beside`].
+    /// What the last name of something redefined reached, where no general of
+    /// the type has one of that name.
     beside: Option<ElementId>,
+    /// The names of something redefined that were found so: the file, where in
+    /// it, and what they reach.
+    beside_the_type: Vec<(usize, TextRange, ElementId)>,
     /// See [`Unresolved::past_itself`].
     past_itself: Option<ElementId>,
     /// The features of the standard's libraries that redefine by a name
@@ -610,6 +611,7 @@ impl Clone for Workspace {
             settled: self.settled.clone(),
             unresolved: self.unresolved.clone(),
             references: self.references.clone(),
+            beside_the_type: self.beside_the_type.clone(),
         }
     }
 }
@@ -676,6 +678,7 @@ impl Workspace {
             settled: HashSet::new(),
             unresolved: Vec::new(),
             references: Vec::new(),
+            beside_the_type: Vec::new(),
         }
     }
 
@@ -826,6 +829,7 @@ impl Workspace {
         let collisions = self
             .library_collisions()
             .into_iter()
+            .chain(self.redefined_beside_the_type())
             .filter(|c| wanted(c.file))
             .collect();
         Findings {
@@ -867,6 +871,22 @@ impl Workspace {
             rules,
             asked: settled,
         }
+    }
+
+    /// The redefinitions whose name no general of the type has (KerML 8.2.3.5.1)
+    /// and that reach what stands beside the type.
+    pub fn redefined_beside_the_type(&self) -> Vec<Finding> {
+        let told = |&(file, range, target): &(usize, TextRange, ElementId)| {
+            Finding {
+            file,
+            range,
+            what: format!(
+                "no general of this has a feature of this name, so it redefines `{0}`, which stands beside it: write `{0}` where that is meant",
+                self.qualified_name_written(target)
+            ),
+        }
+        };
+        self.beside_the_type.iter().map(told).collect()
     }
 
     /// Root packages declared under a name the standard library has taken.
@@ -1362,12 +1382,6 @@ impl Workspace {
             let whole = self.qualified_name_written(further);
             return Some(format!(
                 "a name leads to the nearest of that name, and here that is the declaration it is written in: give that another name, or write `{whole}` for the one further out"
-            ));
-        }
-        if let (None, Some(beside)) = (missed.wrong_kind, missed.beside) {
-            let whole = self.qualified_name_written(beside);
-            return Some(format!(
-                "a redefinition names what a general of the type has, and none has this: write `{whole}` for what stands beside the type"
             ));
         }
         let (found, wanted) = missed.wrong_kind?;
