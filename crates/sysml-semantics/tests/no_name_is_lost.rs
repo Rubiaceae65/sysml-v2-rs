@@ -276,3 +276,35 @@ fn the_arguments_of_what_is_not_there_are_not_told() {
     assert_eq!(of("nope(x = 1, z = n)"), ["nope"]);
     assert_eq!(of("nope(x = 1, z = none)"), ["nope", "none"]);
 }
+
+/// The `not` of an assertion is the assertion's, whatever stands in front.
+#[test]
+fn an_assertion_is_negated_behind_any_word() {
+    for before in [
+        "",
+        "end ",
+        "derived ",
+        "ref ",
+        "private ",
+        "end derived ref n1 #M ",
+    ] {
+        for (not, negated) in [("", None), ("not ", Some(true))] {
+            let mut ws = Workspace::new();
+            let text =
+                format!("package P {{ {AROUND} part def X {{ {before}assert {not}con; }} }}");
+            let file = ws.add_file("m.sysml", &text);
+            ws.resolve_all();
+            assert!(
+                ws.file_parse(file).ok() && ws.unresolved().is_empty(),
+                "{text}"
+            );
+            let model = ws.model();
+            let said: Vec<_> = model
+                .ids()
+                .filter(|&it| model.kind(it) == K::AssertConstraintUsage)
+                .map(|it| model.flag(it, "isNegated"))
+                .collect();
+            assert_eq!(said, [negated.unwrap_or_default()], "{text}");
+        }
+    }
+}

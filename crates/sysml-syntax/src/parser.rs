@@ -1830,6 +1830,11 @@ impl Parser<'_> {
                         return;
                     }
                     self.bump();
+                    // `end assert not c;`: the `not` is the assertion's and no
+                    // part of what is asserted, as in `assert not c;`
+                    if here == ASSERT_KW {
+                        self.eat(NOT_KW);
+                    }
                 }
                 k if k.is_visibility_kw() && !may_declare => {
                     self.error_and_bump("a visibility stands before the member it is of")
