@@ -51,6 +51,24 @@ fn a_transition_leads_where_its_succession_does() {
     }
 }
 
+/// A statement somebody is still writing may repeat its ends a thousand times.
+/// Whether the first of them has a name of its own is asked once, and not for
+/// every end and every part of the statement again.
+#[test]
+fn a_statement_with_many_ends_is_read_in_time() {
+    let ends = " first a accept K".repeat(1000);
+    let text = format!(
+        "package Tested {{ item def K; state def L {{ entry; then a; state a; \
+         transition t{ends} then a; }} }}"
+    );
+    let started = std::time::Instant::now();
+    let mut workspace = Workspace::new();
+    workspace.add_file("t.sysml", &text);
+    workspace.resolve_all();
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+}
+
 /// Whether an element stands in the package of the test.
 fn own(workspace: &Workspace, element: ElementId) -> bool {
     let model = workspace.model();

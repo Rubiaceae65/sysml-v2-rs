@@ -540,7 +540,8 @@ impl Workspace {
                     // own: `then done` named that one here.
                     let chain = self.steps_of(id, &segments, &steps);
                     let end = self.end_reaching(holder, chain, cross);
-                    if let Some(named) = first_end_name(node).filter(|_| place == 0) {
+                    let first = (place == 0).then(|| first_end_name(node));
+                    if let Some(named) = first.flatten() {
                         self.try_set(end, "declaredName", Value::String(named));
                     }
                     self.stands_at.insert(end, at);

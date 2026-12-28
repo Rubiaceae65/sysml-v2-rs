@@ -75,12 +75,14 @@ pub(crate) fn names_an_end(node: &SyntaxNode) -> bool {
 /// (`ConnectorEnd = ( declaredName = NAME REFERENCES )?
 /// OwnedReferenceSubsetting`, KerML 8.2.5.5.1).
 pub(crate) fn first_end_name(node: &SyntaxNode) -> Option<String> {
-    let mut parts = node.children().filter(|_| names_an_end(node));
-    let name = parts.find(|it| it.kind() == SyntaxKind::NAME)?;
+    let name = node.children().find(|it| it.kind() == SyntaxKind::NAME)?;
     let refers = name
         .next_sibling()
         .is_some_and(|it| it.kind() == SyntaxKind::REFERENCES);
-    operand_segments(&name).pop().filter(|_| refers)
+    if !refers || !names_an_end(node) {
+        return None;
+    }
+    operand_segments(&name).pop()
 }
 
 /// Whether the `=` in a statement writes a connector end rather than a
