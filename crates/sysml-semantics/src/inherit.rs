@@ -505,23 +505,24 @@ impl Workspace {
         if !self.model.kind(elem).is_a(ElementKind::Feature)
             || self.model.maybe(elem, "direction").is_some()
             || !relationship_parts(node).is_empty()
-            // `binding a = b;` writes its second end where a value goes
-            || binds_an_end(node)
-            // what `assign a := b;` writes there is the value of the second
-            // thing it is handed (`NodeParameterMember`, SysML 8.2.2.17.5),
-            // and the action is no kind of `b`
-            || self.model.kind(elem) == ElementKind::AssignmentActionUsage
         {
             return None;
         }
-        let value = node.children().find(|it| it.kind() == SyntaxKind::VALUE)?;
-        let is_default = value
-            .children_with_tokens()
-            .filter_map(|it| it.into_token())
-            .any(|it| it.kind() == SyntaxKind::DEFAULT_KW);
-        if is_default {
+        // What a value is the model says: `ValuePart : Feature =
+        // ownedRelationship += FeatureValue` (KerML 8.2.5.10). An `=` also
+        // stands before the second end of a binding, and a `:=` before what
+        // an assignment hands over; neither is a value of the element that
+        // writes it, and it has none.
+        let valued = self
+            .model
+            .owned(elem)
+            .iter()
+            .copied()
+            .find(|&it| self.model.kind(it) == ElementKind::FeatureValue)?;
+        if self.model.flag(valued, "isDefault") {
             return None;
         }
+        let value = node.children().find(|it| it.kind() == SyntaxKind::VALUE)?;
         let written = value.children().find(|it| it.kind() != SyntaxKind::BODY)?;
         self.comes_to(elem, &written)
     }
