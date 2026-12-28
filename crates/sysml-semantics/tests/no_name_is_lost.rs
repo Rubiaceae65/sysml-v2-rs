@@ -265,3 +265,12 @@ fn a_loop_with_a_name_owns_the_body_it_repeats() {
         }
     }
 }
+
+/// Of a call to a function that is not there, the function is told, and not
+/// the names of what it would have taken.
+#[test]
+fn the_arguments_of_what_is_not_there_are_not_told() {
+    let of = |call: &str| missed(&format!("package P {{ {AROUND} attribute y = {call}; }}"));
+    assert_eq!(of("nope(x = 1, z = n)"), ["nope"]);
+    assert_eq!(of("nope(x = 1, z = none)"), ["nope", "none"]);
+}

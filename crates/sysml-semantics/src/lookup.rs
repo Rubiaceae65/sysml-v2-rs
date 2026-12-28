@@ -302,6 +302,32 @@ impl Workspace {
             }
         }
     }
+    /// Whether a word names an argument of a call whose function was not found.
+    fn names_an_argument_of_nothing(&self, file: usize, token: &sysml_syntax::SyntaxToken) -> bool {
+        let list = token
+            .parent()
+            .filter(|it| it.kind() == SyntaxKind::NAME_REF)
+            .and_then(|it| it.parent())
+            .filter(|it| it.kind() == SyntaxKind::ARG_LIST);
+        let Some(called) = list.and_then(|it| it.prev_sibling()) else {
+            return false;
+        };
+        let named = token
+            .next_sibling_or_token()
+            .is_none()
+            .then(|| token.parent())
+            .flatten()
+            .and_then(|it| it.next_sibling_or_token())
+            .into_iter()
+            .flat_map(|it| std::iter::successors(Some(it), |it| it.next_sibling_or_token()))
+            .find(|it| !it.kind().is_trivia())
+            .is_some_and(|it| it.kind() == SyntaxKind::EQ);
+        named
+            && self
+                .unresolved
+                .iter()
+                .any(|it| it.file == file && called.text_range().contains_range(it.range))
+    }
     /// Tell of each name of `file` that nothing was made of.
     ///
     /// A name is what an element is called, or it was looked up. One that is
@@ -349,6 +375,10 @@ impl Workspace {
                 token.kind(),
                 SyntaxKind::IDENT | SyntaxKind::UNRESTRICTED_NAME
             ) {
+                continue;
+            }
+            // `Nope(a = 1)`: whose `a` it is, is told of `Nope`
+            if self.names_an_argument_of_nothing(file, &token) {
                 continue;
             }
             // SysML reserves no `typed`, and `@ typed by M` writes it
