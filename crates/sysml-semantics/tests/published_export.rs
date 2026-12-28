@@ -115,8 +115,8 @@ fn name<'a>(all: &Export<'a>, node: Node<'a, 'a>, deep: usize) -> Option<&'a str
     if let Some(name) = node.attribute("declaredName") {
         return Some(name);
     }
-    let steps = node.children().filter(|it| kind(*it) == "FeatureChaining");
-    let named = match steps.last() {
+    let mut steps = node.children().filter(|it| kind(*it) == "FeatureChaining");
+    let named = match steps.next_back() {
         Some(step) => target(all, step, "chainingFeature"),
         None => {
             let first = node.children().find(|it| kind(*it) == "Redefinition")?;
