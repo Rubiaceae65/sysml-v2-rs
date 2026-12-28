@@ -386,6 +386,19 @@ impl Workspace {
         // the first go unwritten.
         let mut related = Vec::new();
         let mut reached: Vec<Reached> = Vec::new();
+        // A transition relates its source and target through the
+        // `Succession` it owns rather than by being a connector itself,
+        // so that is where the two ends belong.
+        let transition = self.model.kind(id).is_a(ElementKind::TransitionUsage);
+        let holder = sysml_model::transition_succession(&self.model, id).unwrap_or(id);
+        // `if g then n ::> b;`: the builder made the end it runs to, and
+        // what is left to say is where it runs from
+        let names_its_target = transition
+            && self
+                .model
+                .owned(holder)
+                .iter()
+                .any(|&it| self.model.flag(it, "isEnd") && self.source.contains_key(&it));
         for operand in end_operands(node, self.model.kind(id)) {
             // an operand with no identifiers resolves to nothing, which the
             // `None` arm below reports like any other unresolved end
@@ -404,7 +417,7 @@ impl Workspace {
                         target,
                     );
                     related.push(target);
-                    let cross = self.cross_multiplicity(id, &operand);
+                    let cross = self.cross_multiplicity(holder, &operand);
                     reached.push(Reached::Written(
                         range.start(),
                         segments,
@@ -487,8 +500,8 @@ impl Workspace {
         // that, the succession it owns relates one thing, which
         // `validateConnectorRelatedFeatures` says a concrete connector
         // cannot do.
-        if related.len() == 1
-            && self.model.kind(id).is_a(ElementKind::TransitionUsage)
+        if related.len() + usize::from(names_its_target) == 1
+            && transition
             && !has_leading(node, SyntaxKind::FIRST_KW)
         {
             // the state it follows, as a succession takes the step
@@ -503,11 +516,6 @@ impl Workspace {
                 reached.insert(0, Reached::Beside(state));
             }
         }
-        // A transition relates its source and target through the
-        // `Succession` it owns rather than by being a connector itself,
-        // so that is where the two ends belong.
-        let transition = self.model.kind(id).is_a(ElementKind::TransitionUsage);
-        let holder = sysml_model::transition_succession(&self.model, id).unwrap_or(id);
         // An end the source declared -- `connect [1] e ::> a.p to [2] b;` --
         // is the builder's, and is not one to be made again here. Left
         // unclaimed, it was the `ReferenceUsage` end the `b` looked for, and
@@ -520,8 +528,9 @@ impl Workspace {
             .copied()
             .filter(|&it| self.model.flag(it, "isEnd") && self.source.contains_key(&it))
             .collect();
+        let reads_its_ends = !declared.is_empty();
         self.claimed.extend(declared);
-        let leaves = reached.len();
+        let leaves = reached.len() + usize::from(names_its_target);
         for (place, step) in reached.into_iter().enumerate() {
             match step {
                 // What a transition leaves is its own to say, and its
@@ -556,7 +565,17 @@ impl Workspace {
                 }
             }
         }
-        if !related.is_empty() {
+        // `TransitionSuccession = EmptyEndMember ConnectorEndMember`: the
+        // end it runs to comes last, and was made first
+        if names_its_target {
+            let source = &self.source;
+            self.model
+                .order_owned(holder, |it| source.contains_key(&it));
+        }
+        // what it relates is read off the ends where one was declared
+        // (`relate_named_ends`): `bind a = n ::> b;` relates two, and what
+        // was looked up here is the one without a name
+        if !related.is_empty() && !reads_its_ends {
             self.try_set(holder, "relatedFeature", Value::RefList(related));
         }
         // How many things it relates says which library type it
@@ -1297,6 +1316,7 @@ impl Workspace {
                 bound
             };
             let (lower, upper) = (one(), one());
+            self.model.set_by_default(range);
             self.model.set(range, "lowerBound", Value::Ref(lower));
             self.model.set(range, "upperBound", Value::Ref(upper));
         }

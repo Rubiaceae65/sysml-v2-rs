@@ -81,6 +81,7 @@ pub fn parse_dialect(text: &str, dialect: crate::Dialect) -> Parse {
         listed: 0,
         declares_action: false,
         connector_ends: false,
+        joins_two: false,
         in_list: false,
         named: false,
         guard: false,
@@ -256,6 +257,9 @@ struct Parser<'t> {
     stops_at_then: bool,
     /// While reading the ends an n-ary connector lists.
     connector_ends: bool,
+    /// The declaration whose tail is about to be read is a binding, whose
+    /// `=` joins two ends and gives no value.
+    joins_two: bool,
     /// While reading an entry of a parameter list, where a comma may end the entry.
     in_list: bool,
     /// The declaration whose tail is about to be read has a name, which
@@ -534,16 +538,63 @@ impl Parser<'_> {
                 && (self.nth(2).specializes_a_feature() || matches!(self.nth(2), COLON_EQ | DEFAULT_KW)))
     }
 
-    /// The type an `accept` written with no payload name waits for.
-    ///
-    /// The name after `accept` is that type unless what follows it
-    /// declares it as the payload's name.
-    fn opt_accepted_type(&mut self) {
-        // `accept K [3];` waits for three `K`s: `PayloadFeature = ... |
-        // OwnedFeatureTyping OwnedMultiplicity?`. Only where what is counted
-        // is specialized behind the brackets, `accept s [3] : K;`, is the
-        // name the payload's: `MultiplicityPart FeatureSpecialization+`.
-        let mut after = 1;
+    /// Whether the `(` that lists the ends of a connector lists one that is
+    /// more than a feature it refers to: counted, or with a name of its own.
+    /// `ConnectorEnd = ( ownedRelationship += OwnedCrossMultiplicityMember )?
+    /// ( declaredName = NAME REFERENCES )? ownedRelationship +=
+    /// OwnedReferenceSubsetting`, at any place of the list and not only the
+    /// first. A list of features alone is read as a sequence.
+    fn lists_an_end_of_its_own(&self) -> bool {
+        let mut depth = 0_usize;
+        let mut before = EOF;
+        for token in self.tokens[self.pos..]
+            .iter()
+            .filter(|t| !t.kind.is_trivia())
+        {
+            match token.kind {
+                L_BRACKET if depth == 1 && matches!(before, L_PAREN | COMMA) => return true,
+                COLON_COLON_GT | REFERENCES_KW if depth == 1 => return true,
+                L_PAREN | L_BRACKET => depth += 1,
+                R_PAREN | R_BRACKET if depth <= 1 => return false,
+                R_PAREN | R_BRACKET => depth -= 1,
+                SEMICOLON | L_BRACE | R_BRACE | EOF => return false,
+                _ => {}
+            }
+            before = token.kind;
+        }
+        false
+    }
+
+    /// Whether an end with a name of its own begins `n` tokens on: `m ::>
+    /// b`, `m references b`.
+    fn nth_names_an_end(&self, n: usize) -> bool {
+        self.nth_is_name(n) && matches!(self.nth(n + 1), COLON_COLON_GT | REFERENCES_KW)
+    }
+
+    /// Whether `binding n ::> a = b;` or `succession n ::> a then b;` stands
+    /// here: `BindingConnectorDeclaration = .. | 'all'? ( 'of'?
+    /// ConnectorEndMember '=' ConnectorEndMember )?` (KerML 8.2.5.5.2, and
+    /// 8.2.5.5.3 the same) has a declaration only in front of the `of` or
+    /// the `first`, so without one the name is the first end's.
+    fn names_its_first_end(&self, kind: SyntaxKind) -> bool {
+        let joins = match kind {
+            BINDING_KW => EQ,
+            SUCCESSION_KW => THEN_KW,
+            _ => return false,
+        };
+        self.nth_names_an_end(0)
+            && self.tokens[self.pos..].iter().map(|t| t.kind).find(|it| {
+                *it == joins
+                    || matches!(
+                        it,
+                        OF_KW | BIND_KW | FIRST_KW | SEMICOLON | L_BRACE | R_BRACE | EOF
+                    )
+            }) == Some(joins)
+    }
+
+    /// What stands behind the `[3] ordered` that may stand `n` tokens on.
+    fn behind_a_count(&self, n: usize) -> usize {
+        let mut after = n;
         if self.nth(after) == L_BRACKET {
             while !matches!(
                 self.nth(after),
@@ -556,6 +607,19 @@ impl Parser<'_> {
                 after += 1;
             }
         }
+        after
+    }
+
+    /// The type an `accept` written with no payload name waits for.
+    ///
+    /// The name after `accept` is that type unless what follows it
+    /// declares it as the payload's name.
+    fn opt_accepted_type(&mut self) {
+        // `accept K [3];` waits for three `K`s: `PayloadFeature = ... |
+        // OwnedFeatureTyping OwnedMultiplicity?`. Only where what is counted
+        // is specialized behind the brackets, `accept s [3] : K;`, is the
+        // name the payload's: `MultiplicityPart FeatureSpecialization+`.
+        let after = self.behind_a_count(1);
         let names_the_payload = matches!(
             self.nth(after),
             COLON
@@ -1238,7 +1302,7 @@ impl Parser<'_> {
         // out in front of it. `metadata Classified { ... }` says what
         // `@Classified { ... }` says.
         let is_metadata = self.at(METADATA_KW);
-        let is_connector = self.at(CONNECTOR_KW);
+        let is_connector = matches!(self.current(), CONNECTOR_KW | INTERFACE_KW);
         let kinded = self.current().is_def_kind_kw();
         let kind_kw = self.current();
         self.def_kind_keywords();
@@ -1295,7 +1359,7 @@ impl Parser<'_> {
             // BasicUsagePrefix UsageDeclaration`), counted or not
             if ended && !kinded && self.at_name() && self.nth_begins_a_declaration(1) {
                 self.opt_name();
-            } else {
+            } else if !self.names_its_first_end(kind_kw) {
                 self.opt_decl_name();
             }
             self.declaring_effect = false;
@@ -1370,7 +1434,9 @@ impl Parser<'_> {
             self.opt_decl_name();
         }
         if self.at(L_PAREN) && is_connector {
-            // KerML's `connector c (a, b, c);` lists the ends it connects
+            // KerML's `connector c (a, b, c);` lists the ends it connects,
+            // and so does `interface (a, b);` (`InterfaceUsageDeclaration
+            // = .. | InterfacePart`)
             self.connector_ends();
         } else if self.at(L_PAREN) {
             self.param_list();
@@ -1378,6 +1444,7 @@ impl Parser<'_> {
         let stops = std::mem::replace(&mut self.stops_at_then, effect);
         self.named = self.pos != before;
         self.handed_body = handed;
+        self.joins_two = kind_kw == BINDING_KW && node == USAGE;
         self.declares_action = kind_kw == ACTION_KW && node == USAGE;
         if is_metadata && node == USAGE {
             self.metadata_tail();
@@ -1442,6 +1509,7 @@ impl Parser<'_> {
         // the node asks
         let mut hands = matches!(led, IF_KW | WHILE_KW);
         let names_a_node = std::mem::take(&mut self.declares_action);
+        let joins_two = std::mem::take(&mut self.joins_two) || led == BIND_KW;
         if led == ACCEPT_KW {
             let before = self.pos;
             self.opt_accepted_type();
@@ -1728,12 +1796,25 @@ impl Parser<'_> {
                     self.multiplicity();
                 }
                 L_BRACKET => self.multiplicity(),
+                // `bind a = m ::> b;`: the second end names itself, and the
+                // `=` stands before it alone, as before one that is counted
+                EQ if joins_two && self.nth_names_an_end(1) => {
+                    self.start_node(VALUE);
+                    self.bump();
+                    self.finish_node();
+                    operand = false;
+                }
                 EQ | COLON_EQ | DEFAULT_KW => self.value_part(),
                 ABOUT_KW => self.about_part(),
                 // `( cause1 ::> causer1, ... )` is a parameter list;
                 // `for n in (1, 2, 3)` is an expression
                 // `connect ([1] w.a, [1] w.b, [2] w.c)` lists the ends
-                L_PAREN if self.at_param_list() && after_connect => self.connector_ends(),
+                L_PAREN
+                    if after_connect
+                        && (self.at_param_list() || self.lists_an_end_of_its_own()) =>
+                {
+                    self.connector_ends()
+                }
                 L_PAREN if self.at_param_list() => self.param_list(),
                 L_PAREN if after_connect => {
                     self.expression();
@@ -1750,7 +1831,10 @@ impl Parser<'_> {
                 // `inverting i inverse a of b;` and `featuring f of g by T;`
                 // relate the feature after `of`, and carry no payload
                 OF_KW
-                    if self.nth_is_name(1)
+                    if (self.nth_is_name(1)
+                        || self.carries_payload && self.nth(1) == L_BRACKET)
+                        // `binding c of n ::> a = b;` names its first end
+                        && !(joins_two && self.nth_names_an_end(1))
                         && !matches!(led, INVERTING_KW | INVERSE_KW | FEATURING_KW) =>
                 {
                     self.payload_part();
@@ -2127,7 +2211,9 @@ impl Parser<'_> {
                      // it, not a payload named `CallGiveItems`: a declaration must say
                      // what the payload specializes -- or, in a flow, give it a value,
                      // which is `PayloadFeature = Identification ValuePart`.
-        let declared = self.nth(1).specializes_a_feature()
+                     // `of p [2] : T` counts the payload before what it specializes
+                     // (`MultiplicityPart FeatureSpecialization+`)
+        let declared = self.nth(self.behind_a_count(1)).specializes_a_feature()
             || (self.carries_payload && matches!(self.nth(1), EQ | COLON_EQ | DEFAULT_KW));
         if declared {
             self.opt_name();
@@ -2141,8 +2227,18 @@ impl Parser<'_> {
                     COLON_COLON_GT | REFERENCES_KW => self.relationship_part(REFERENCES),
                     L_BRACKET => self.multiplicity(),
                     EQ | COLON_EQ | DEFAULT_KW => self.value_part(),
+                    ORDERED_KW | NONUNIQUE_KW => self.bump(),
                     _ => break,
                 }
+            }
+        } else if self.at(L_BRACKET) {
+            // `of [2] T`, and in KerML `of [2]`: `OwnedMultiplicity
+            // OwnedFeatureTyping`
+            self.multiplicity();
+            if self.at_name() || self.at(DOLLAR) {
+                self.start_node(TYPING);
+                self.type_ref();
+                self.finish_node();
             }
         } else {
             let typing = self.checkpoint();

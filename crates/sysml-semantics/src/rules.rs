@@ -350,9 +350,9 @@ pub const MISNAMED: [(&str, &str); 6] = [
 /// Closing what is open only helps where the body can then be answered.
 /// `Type::multiplicities` is left out for that reason: closed, it parses,
 /// and `validateFeatureEndMultiplicity` reports violations
-/// of a sound corpus, because the `allSuperTypes()` and `hasBounds(1, 1)`
-/// it goes on to call answer nothing and an `exists` over nothing is
-/// `false`.
+/// of a sound corpus, because the `allSuperTypes()` it goes on to call
+/// answers nothing and an `exists` over nothing is `false`; what that
+/// constraint asks is in [`MISREAD`].
 const UNCLOSED: [(&str, &str, &str); 5] = [
     (
         "validateFeatureEndNoDirection",
@@ -405,7 +405,22 @@ const UNCLOSED: [(&str, &str, &str); 5] = [
 /// TypeReferenceMember`, a `ParameterMembership`, gives `all T` an input
 /// where `BaseFunctions::'all'` has none (KerML 8.2.5.8.1 and 9.4.2). No
 /// `all` could hold of it, so it is not asked of one.
-const MISREAD: [(&str, &str, &str); 3] = [
+///
+/// "If a `Feature` has `isEnd` = true, then it must have `multiplicity`
+/// 1..1", and an end that states none has it by default: "a default of 1..1
+/// is implicitly declared for it" (SysML 7.13.2). The OCL looks for it among
+/// the supertypes of inherited multiplicities, which are not there to be
+/// read, so it is asked of the multiplicity an end states. `end part a
+/// [0..1] ::> p;` means the cross multiplicity, `end [0..1] part a ::> p;`,
+/// and went by without a word.
+const MISREAD: [(&str, &str, &str); 4] = [
+    (
+        "validateFeatureEndMultiplicity",
+        "multiplicities().allSuperTypes()->flatten()-> \
+         selectByKind(MultiplicityRange)->exists(hasBounds(1,1))",
+        "(multiplicity <> null and multiplicity.oclIsKindOf(MultiplicityRange) implies \
+         multiplicity.oclAsType(MultiplicityRange).hasBounds(1,1))",
+    ),
     (
         "validateInvocationExpressionParameterRedefinition",
         "in\ninput->forAll(",

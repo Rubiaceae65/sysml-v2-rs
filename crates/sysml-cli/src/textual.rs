@@ -538,7 +538,7 @@ impl Writer<'_> {
         let mut prefixed = Vec::new();
         let mut cross = None;
         if end {
-            cross = self.cross_multiplicity(elem);
+            cross = self.cross_feature(elem);
         }
         if kerml {
             if end {
@@ -591,8 +591,8 @@ impl Writer<'_> {
         }
         words.extend(modifiers.iter().map(|it| it.to_string()));
         // `end [1] port p;` -- the cross feature of an end, after `end`
-        if let Some((feature, multiplicity)) = cross {
-            words.push(multiplicity);
+        if let Some((feature, declared)) = cross {
+            words.push(declared);
             prefixed.push(feature);
         }
         // a usage of a kind that composes, held by reference, says so
@@ -1032,10 +1032,8 @@ impl Writer<'_> {
             return false;
         }
         // an end that says more than what it reaches -- `end :>> end1 ::>
-        // d1;` -- is declared in the body, and so is every end of one
-        // with more than two that names any
-        let named = ends.iter().any(|&end| model.name(end).is_some());
-        if (named && ends.len() > 2) || ends.iter().any(|&end| self.declares_more(end)) {
+        // d1;` -- is declared in the body
+        if ends.iter().any(|&end| self.declares_more(end)) {
             return false;
         }
         let Some(said) = ends
@@ -1122,24 +1120,34 @@ impl Writer<'_> {
     }
 
     /// The cross feature an end owns, and how it is written in front of
-    /// it: `[1]`, or `inCart [0..1]`.
-    fn cross_multiplicity(&mut self, end: ElementId) -> Option<(ElementId, String)> {
+    /// it: `[1]`, or `inCart [0..1] ordered : Cart`. It is a declaration of
+    /// its own (`OwnedCrossFeature = BasicUsagePrefix UsageDeclaration`,
+    /// SysML 8.2.2.6.2), and may say any of it.
+    fn cross_feature(&mut self, end: ElementId) -> Option<(ElementId, String)> {
         let model = self.model;
         let cross = sysml_model::owned_cross_feature(model, end)
             .filter(|&it| !model.flag(it, "isImplied") && self.chain(it).is_empty())?;
-        let range = model
-            .owned(cross)
-            .iter()
-            .copied()
-            .find(|&it| model.kind(it) == K::MultiplicityRange)?;
-        let multiplicity = self.multiplicity(range)?;
-        Some(match model.name(cross) {
-            Some(name) => (
-                cross,
-                format!("{} {multiplicity}", sysml_syntax::quote(name)),
-            ),
-            None => (cross, multiplicity),
-        })
+        let mut said = match model.name(cross) {
+            Some(name) => sysml_syntax::quote(name),
+            None => String::new(),
+        };
+        self.header(cross, &mut said, false);
+        let said = said.trim().to_string();
+        (!said.is_empty()).then_some((cross, said))
+    }
+
+    /// Whether a cross feature says nothing but how many, which is all the
+    /// clause of a connector has a place for (`OwnedCrossMultiplicity :
+    /// Feature = OwnedMultiplicity`).
+    fn only_counts(&self, cross: ElementId) -> bool {
+        let model = self.model;
+        model.name(cross).is_none()
+            && !model.flag(cross, "isOrdered")
+            && model.maybe(cross, "isUnique") != Some(&Value::Bool(false))
+            && model
+                .owned(cross)
+                .iter()
+                .all(|&it| model.flag(it, "isImplied") || model.kind(it) == K::MultiplicityRange)
     }
 
     /// Whether a connector end says more than the clause can: what it
@@ -1164,8 +1172,11 @@ impl Writer<'_> {
         let mut target = None;
         let mut nested = None;
         // the cross multiplicity written in front of an end
-        let cross = self.cross_multiplicity(end);
-        if let Some((_, multiplicity)) = &cross {
+        let cross = self.cross_feature(end);
+        if let Some((feature, multiplicity)) = &cross {
+            if !self.only_counts(*feature) {
+                return None;
+            }
             let _ = write!(said, "{multiplicity} ");
         }
         for &child in model.owned(end) {
@@ -1302,6 +1313,30 @@ impl Writer<'_> {
         None
     }
 
+    /// What an end reaches, where that is all it says: it has no name, and
+    /// counts nothing.
+    fn only_reaches(&self, end: ElementId) -> Option<ElementId> {
+        let model = self.model;
+        if model.name(end).is_some() {
+            return None;
+        }
+        let mut found = None;
+        for &child in model.owned(end) {
+            // that the source of a transition is what its succession
+            // leaves is implied, and is what an end reaches all the same
+            let refers = model.kind(child) == K::ReferenceSubsetting;
+            if model.flag(child, "isImplied") && !refers {
+                continue;
+            }
+            match (model.kind(child), model.maybe(child, "referencedFeature")) {
+                (K::ReferenceSubsetting, Some(Value::Ref(target))) => found = Some(*target),
+                (K::MultiplicityRange, _) => {}
+                _ => return None,
+            }
+        }
+        found
+    }
+
     /// The two things a succession relates, by the ends it owns, where
     /// each end is just the feature it reaches.
     fn ends_of(&self, succession: ElementId) -> Option<(ElementId, ElementId)> {
@@ -1312,26 +1347,7 @@ impl Writer<'_> {
             .copied()
             .filter(|&it| sysml_model::is_run_between(model, it) && !model.flag(it, "isImplied"))
             .collect();
-        let reached = |end: ElementId| -> Option<ElementId> {
-            if model.name(end).is_some() {
-                return None;
-            }
-            let mut found = None;
-            for &child in model.owned(end) {
-                // that the source of a transition is what its succession
-                // leaves is implied, and is what an end reaches all the same
-                let refers = model.kind(child) == K::ReferenceSubsetting;
-                if model.flag(child, "isImplied") && !refers {
-                    continue;
-                }
-                match (model.kind(child), model.maybe(child, "referencedFeature")) {
-                    (K::ReferenceSubsetting, Some(Value::Ref(target))) => found = Some(*target),
-                    (K::MultiplicityRange, _) => {}
-                    _ => return None,
-                }
-            }
-            found
-        };
+        let reached = |end| self.only_reaches(end);
         match ends.as_slice() {
             [source, target] => Some((reached(*source)?, reached(*target)?)),
             _ => None,
@@ -1423,10 +1439,19 @@ impl Writer<'_> {
         let Some(succession) = sysml_model::transition_succession(model, elem) else {
             return false;
         };
-        let Some((source, target)) = self.ends_of(succession) else {
+        // the end it runs to may be counted and have a name, `then [0..1] n
+        // ::> b`; the one it leaves is written nowhere
+        let ends: Vec<ElementId> = model
+            .owned(succession)
+            .iter()
+            .copied()
+            .filter(|&it| sysml_model::is_run_between(model, it))
+            .collect();
+        let &[from, target] = ends.as_slice() else {
             return false;
         };
-        if self.step_before(elem) != Some(source) {
+        let source = self.only_reaches(from);
+        if source.is_none() || self.step_before(elem) != source {
             return false;
         }
         let refs = |prop: &str| -> Vec<ElementId> {
@@ -1461,7 +1486,7 @@ impl Writer<'_> {
                 K::StateDefinition | K::StateUsage | K::ExhibitStateUsage
             )
         });
-        let Some(target) = self.feature_ref(target) else {
+        let Some(target) = self.end(target) else {
             return false;
         };
         let mut said = Vec::new();

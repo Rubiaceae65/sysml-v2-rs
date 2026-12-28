@@ -10,6 +10,37 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 ## Unreleased
 
+### Fixed: what is written at an end is read
+
+`sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
+
+Every production that writes an end was drawn, and each text held to what it
+says. These lost something without a word, or were refused:
+
+| text | what came |
+|---|---|
+| `binding c bind a = n ::> b;` | the second end was lost |
+| `interface (a, [1..4] b);` | the count of any end but the first was lost |
+| `if g then [0..3] b;`, `else [0..3] b;`, `transition t first a then [0..3] b;` | the count was the transition's |
+| the same with a name, `then n ::> b` | the end was no end |
+| `flow of [2] T from ..`, `of p [2] : T` | the payload was lost, and its count the flow's; or its name and type |
+| `connect (a, [1..4] b)`, `connect (a, n ::> b)` | refused, where the first end had neither |
+| `connection connect [1] a to b;`, and so for `interface`, `binding`, `allocation` and KerML's `from` and `of` | refused: the word was taken for a name |
+| `binding n ::> a = b;`, `binding c of n ::> a = b;`, `succession n ::> a then b;` | the name was the connector's |
+
+The cross feature of a port, `end [0..1] port p : P;`, is a `ReferenceUsage`
+(`OwnedCrossFeature`) in an interface too, and was a `PortUsage` there.
+
+**Written back** (`sysmlv2-cli`): the cross feature of an end is written with
+all it says, `end x [0..1] ordered : A part a;`; without a count it was
+written `member ref x;`, which SysML does not have. A list of ends is written
+as one where an end has a name, and what a guarded `then` runs to with its
+name and its count.
+
+**Who is told now**: an end that says of itself it is not one thing, `end part
+a [0..1] : A;` (`validateFeatureEndMultiplicity`). Write the count before it,
+`end [0..1] part a : A;`.
+
 ### Known: what the notations give and this does not read
 
 `sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
@@ -18,15 +49,13 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 
 | text | what is told | write |
 |---|---|---|
-| `if g then n references b;`, `else n references b;` | a connector relates two features | `if g then b;`, `else b;` |
-| `bind a = n references b;` | `n` resolves to nothing | `bind a = b;` |
-| `bind n references a = b;` | a binding is binary | `bind a = b;` |
 | `f(P::x = 1)` | expected `)` | `f(x = 1)` |
 | `= hastype T`, an operator without its first operand | expected the value | the operand before it |
 | `end x [1] first a then b;`, a cross feature before a word that relates | expected `;` or `{` | `end first a then b;`, without the cross feature |
 
-An end that names itself is read behind `first .. then`, a bare `then` and
-`connect .. to`.
+The source of a succession may be counted by two productions, `[2] then b;`
+and `then [2] action b;` (`SourceEnd = OwnedMultiplicity?`), and is refused:
+the count is the end's own there, which can only be `1..1`.
 
 ### A name that is written is read, or told of
 

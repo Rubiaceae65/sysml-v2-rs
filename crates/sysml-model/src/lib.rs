@@ -845,6 +845,9 @@ struct MemberSide {
     /// Whether the element is a text kept of another one, which nobody
     /// wrote as an element. See [`Model::set_kept_text`].
     kept_text: bool,
+    /// Whether the element is there by default and written nowhere. See
+    /// [`Model::set_by_default`].
+    by_default: bool,
 }
 
 /// The property that says what an element is called, by its metaclass: an
@@ -951,6 +954,21 @@ impl Model {
     /// Whether `id` is such a text. See [`Model::set_kept_text`].
     pub fn is_kept_text(&self, id: ElementId) -> bool {
         self.elements[id.index()].membership.kept_text
+    }
+
+    /// Record that `id` stands for what the notation leaves unsaid: the
+    /// `1..1` of a connector end that states no multiplicity, "a default of
+    /// 1..1 is implicitly declared for it" (SysML 7.13.2).
+    ///
+    /// Nothing else tells it from one that is written. `end a [1..1] ::> p;`
+    /// has the same two bounds, and `end a [0..1] ::> p;` two as well.
+    pub fn set_by_default(&mut self, id: ElementId) {
+        self.elements[id.index()].membership.by_default = true;
+    }
+
+    /// Whether nobody wrote `id`. See [`Model::set_by_default`].
+    pub fn is_by_default(&self, id: ElementId) -> bool {
+        self.elements[id.index()].membership.by_default
     }
 
     /// Whether it holds none.

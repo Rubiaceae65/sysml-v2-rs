@@ -314,6 +314,17 @@ fn named_by_its_last_keyword(parts: &[Part]) -> Option<SyntaxToken> {
         last -= 1;
     }
     let word = parts.get(last)?;
+    // `connection connect [1] a to b;`: the word joins the first end, and the
+    // brackets count that end (`ConnectorEnd = OwnedCrossMultiplicityMember?
+    // ..`), whose name or reference stands behind them.
+    let counts_an_end = next == MULTIPLICITY
+        && joins_an_end(word.kind)
+        && parts.get(keywords + 1).is_some_and(|end| {
+            matches!(end.kind, NAME_REF | PATH_EXPR | USAGE) && end.word.is_none()
+        });
+    if counts_an_end {
+        return None;
+    }
     let own = if word.after_short_name {
         // After its short name a declaration has a name, or goes on.
         matches!(word.kind, ORDERED_KW | NONUNIQUE_KW) && !multiplicity_after
@@ -430,6 +441,14 @@ fn joins(word: SyntaxKind) -> bool {
             | QUESTION
             | QUESTION_QUESTION
             | FAT_ARROW
+    )
+}
+
+/// Whether the word stands before an end of a connector.
+fn joins_an_end(word: SyntaxKind) -> bool {
+    matches!(
+        word,
+        CONNECT_KW | BIND_KW | ALLOCATE_KW | FROM_KW | TO_KW | OF_KW | FIRST_KW | THEN_KW
     )
 }
 

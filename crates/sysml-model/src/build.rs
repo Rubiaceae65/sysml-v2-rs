@@ -661,6 +661,15 @@ fn build_node(
                 // `TargetSuccession = SourceEndMember 'then'
                 // ConnectorEndMember` (SysML 8.2.2.17.8)
                 let ends = kind.is_a(ElementKind::Connector) && is_only_an_end(&child);
+                // and so does `if g then n ::> b;`, the end of the succession
+                // the transition owns
+                if kind == ElementKind::TransitionUsage && is_only_an_end(&child) {
+                    let succession = *runs.get_or_insert_with(|| transition_succession(model, id));
+                    if let Some(end) = build_node(model, &child, Some(succession), built) {
+                        takes_the_end_role(model, end);
+                    }
+                    continue;
+                }
                 let parent = if handed || effect || ends || node.kind() != CONTROL_STMT {
                     Some(id)
                 } else {
@@ -692,8 +701,9 @@ fn build_node(
             _ => {}
         }
     }
-    if runs.is_none() {
-        transition_succession(model, id);
+    let runs = runs.unwrap_or_else(|| transition_succession(model, id));
+    if kind == ElementKind::TransitionUsage {
+        reify_target_multiplicity(model, node, runs, built);
     }
     if kind == ElementKind::PortDefinition {
         conjugated_port(model, id);
@@ -888,6 +898,10 @@ fn reify_multiplicity(model: &mut Model, node: &SyntaxNode, owner: ElementId, bu
     let own_clause = node
         .children_with_tokens()
         .take_while(|part| !(connector && introduces_connector_end(part.kind())))
+        // nor is what stands behind the `then` of a transition its own
+        .take_while(|part| {
+            kind != ElementKind::TransitionUsage || !introduces_a_target(part.kind())
+        })
         .take_while(|part| declares_another != Some(part.text_range().start()))
         .filter_map(|part| part.into_node())
         .filter(|child| !(counted && counts_an_end(child)))
@@ -1088,6 +1102,7 @@ fn cross_multiplicity(
 /// given one.
 fn counts_one(model: &mut Model, end: ElementId) {
     let range = model.create(ElementKind::MultiplicityRange);
+    model.set_by_default(range);
     model.add_owned(end, range);
     let mut one = || {
         let bound = model.create(ElementKind::LiteralInteger);
@@ -1137,6 +1152,36 @@ fn introduces_connector_end(kind: SyntaxKind) -> bool {
         kind,
         CONNECT_KW | BIND_KW | ALLOCATE_KW | FROM_KW | TO_KW | FIRST_KW | THEN_KW | EQ
     )
+}
+
+/// Whether a word stands before the end a transition runs to:
+/// `TransitionUsage = .. 'then' TransitionSuccessionMember` and
+/// `DefaultTargetSuccession = 'else' TransitionSuccessionMember`, whose
+/// `TransitionSuccession = EmptyEndMember ConnectorEndMember` (SysML
+/// 8.2.2.18.3, 8.2.2.17.8).
+fn introduces_a_target(kind: SyntaxKind) -> bool {
+    matches!(kind, SyntaxKind::THEN_KW | SyntaxKind::ELSE_KW)
+}
+
+/// The cross multiplicity written before the state or the step a transition
+/// runs to, `then [0..1] b`: a [`cross_multiplicity`] of the end of its
+/// succession, which holds it until that end is made.
+fn reify_target_multiplicity(
+    model: &mut Model,
+    node: &SyntaxNode,
+    succession: ElementId,
+    built: &mut Built,
+) {
+    let clause = node
+        .children_with_tokens()
+        .skip_while(|part| !introduces_a_target(part.kind()))
+        .skip(1)
+        .find(|part| !part.kind().is_trivia())
+        .and_then(|part| part.into_node())
+        .filter(|clause| end_counted(clause).is_some_and(|end| !writes_an_end(&end)));
+    if let Some(clause) = clause {
+        cross_multiplicity(model, succession, &clause, built);
+    }
 }
 
 /// A part of a multiplicity with every `..` in it laid out flat:
@@ -3361,6 +3406,10 @@ fn usage_kind(
         // 8.2.2.14.1), in the body of either
         _ if has_token(node, END_KW)
             && !has_token(node, REF_KW)
+            // `end x [0..1] port p : P;` is the cross feature here, and the
+            // port behind it the end: `OwnedCrossFeature : ReferenceUsage`
+            // (SysML 8.2.2.6.2)
+            && crossing_declaration(node).is_none()
             && owner.is_some_and(|owner| {
                 let of = model.kind(owner);
                 of.is_a(ElementKind::InterfaceUsage) || of.is_a(ElementKind::InterfaceDefinition)
