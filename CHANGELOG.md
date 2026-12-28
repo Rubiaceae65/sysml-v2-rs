@@ -142,6 +142,7 @@ and what the model has was held to it. What differed:
   out. It is refused, with the name to write, `P::size`.
 - `Workspace::imported_alias` answers for an alias imported by its short name
   too.
+- `Workspace::documentation_of` keeps a `*` that is no margin.
 - **Two spellings, one thing.** `=>` is read as `crosses` is (SysML 8.2.2.1.2,
   KerML 8.2.2.7): `end part p => a.b;` lost its name and what it crosses. And
   `@n : M` as `metadata n : M` is (SysML 8.2.2.27): it was refused, or, with a

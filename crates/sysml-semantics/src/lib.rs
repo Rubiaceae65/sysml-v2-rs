@@ -1716,11 +1716,8 @@ impl Workspace {
 
     /// The `doc` body attached to an element, if any, as prose.
     ///
-    /// What the parser keeps is the inside of the comment, margin and all: a
-    /// `doc /* ... */` over several lines arrives as `"* Two states, and the
-    /// LED follows\n         * which one is current"`. The `*` down the left
-    /// is decoration and so is the indentation that carried it, and every
-    /// reader wanting the sentence would otherwise have to know that.
+    /// The body as a person reads it: without the white space that carries
+    /// its lines.
     pub fn documentation_of(&self, elem: ElementId) -> Option<String> {
         self.documented(elem).map(prose)
     }
@@ -1745,15 +1742,12 @@ impl Workspace {
 
 /// A block comment's body as the sentences in it.
 ///
-/// The margin comes off each line and the blank lines that a `/* ... */`
-/// begins and ends with come off the whole, so what is left is what was
-/// written. A single-line doc passes through untouched, which is most of
-/// them.
+/// The indentation comes off each line and the blank lines that a `/* ...
+/// */` begins and ends with come off the whole. The margin is off already,
+/// one `*` of each line (`comment_text`): one that is left is written, and
+/// the marks of a list are.
 fn prose(body: &str) -> String {
-    let lines: Vec<&str> = body
-        .lines()
-        .map(|line| line.trim().trim_start_matches('*').trim())
-        .collect();
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
     lines.join("\n").trim().to_string()
 }
 
