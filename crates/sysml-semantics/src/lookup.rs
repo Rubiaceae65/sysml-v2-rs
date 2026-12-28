@@ -302,6 +302,89 @@ impl Workspace {
             }
         }
     }
+    /// Tell of each name of `file` that nothing was made of.
+    ///
+    /// A name is what an element is called, or it was looked up. One that is
+    /// neither stands in a statement the reader took and did not know whole:
+    /// `derived perform nope;` passed for years, since the word before
+    /// `perform` hid it. It is refused rather than passed over, wherever the
+    /// next such statement is.
+    pub(crate) fn tell_the_unread(&mut self, file: usize, stats: &mut ResolveStats) {
+        let Some(read) = self.files.get(file).filter(|it| it.parse.ok()) else {
+            return;
+        };
+        let syntax = read.parse.syntax();
+        let found = self.references.iter().map(|it| (it.file, it.range));
+        let missed = self.unresolved.iter().map(|it| (it.file, it.range));
+        let mut asked: Vec<TextRange> = found
+            .chain(missed)
+            .filter(|it| it.0 == file)
+            .map(|it| it.1)
+            .collect();
+        asked.sort_by_key(|it| it.start());
+        let mut asked = asked.into_iter().peekable();
+        let mut called: HashMap<&str, usize> = HashMap::new();
+        for &root in &read.roots {
+            for element in std::iter::once(root).chain(self.model.descendants(root)) {
+                for says in [
+                    "declaredName",
+                    "declaredShortName",
+                    "memberName",
+                    "memberShortName",
+                ] {
+                    let says = self.model.maybe(element, says).and_then(Value::as_str);
+                    if let Some(name) = says {
+                        *called.entry(name).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let mut reached = TextRange::empty(0.into()).end();
+        let mut unread = Vec::new();
+        for token in syntax
+            .descendants_with_tokens()
+            .filter_map(|it| it.into_token())
+        {
+            if !matches!(
+                token.kind(),
+                SyntaxKind::IDENT | SyntaxKind::UNRESTRICTED_NAME
+            ) {
+                continue;
+            }
+            // SysML reserves no `typed`, and `@ typed by M` writes it
+            if token
+                .parent()
+                .is_some_and(|it| it.kind() == SyntaxKind::TYPING)
+            {
+                continue;
+            }
+            let at = token.text_range();
+            while let Some(range) = asked.next_if(|it| it.start() <= at.start()) {
+                reached = reached.max(range.end());
+            }
+            if at.end() <= reached {
+                continue;
+            }
+            let name = sysml_syntax::unquote(token.text());
+            match called.get_mut(name.as_str()) {
+                Some(left) if *left > 0 => *left -= 1,
+                _ => unread.push((at, token.text().to_string())),
+            }
+        }
+        for (range, name) in unread {
+            stats.unresolved += 1;
+            self.unresolved.push(Unresolved {
+                file,
+                range,
+                name,
+                wrong_kind: None,
+                redefined: None,
+                beside: None,
+                past_itself: None,
+                unread: true,
+            });
+        }
+    }
     /// Say that a name resolved to nothing, and count it.
     pub(crate) fn record_miss(
         &mut self,
@@ -347,6 +430,7 @@ impl Workspace {
             redefined,
             beside,
             past_itself,
+            unread: false,
         });
     }
     /// Record a resolved reference, and with it every earlier segment of

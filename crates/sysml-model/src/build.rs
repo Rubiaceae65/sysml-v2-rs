@@ -1233,6 +1233,14 @@ fn bound_expression(
 /// expression and says whether the value is a default or an initial one.
 fn reify_feature_value(model: &mut Model, node: &SyntaxNode, owner: ElementId, built: &mut Built) {
     use SyntaxKind::*;
+    // `transition t first a do assign n := 2 then b;`: the value is what the
+    // effect assigns, and none of the transition
+    let effect = tokens(node).skip_while(|it| *it != DO_KW);
+    if model.kind(owner) == ElementKind::TransitionUsage
+        && effect.into_iter().any(|it| it == ASSIGN_KW)
+    {
+        return;
+    }
     let Some(clause) = node.children().find(|child| child.kind() == VALUE) else {
         return;
     };
@@ -2587,12 +2595,17 @@ fn reify_loop_variable(model: &mut Model, node: &SyntaxNode, id: ElementId, buil
 /// name -- `t.effect` then refers to what the transition actually does.
 fn reify_effect(model: &mut Model, node: &SyntaxNode, transition: ElementId, built: &mut Built) {
     let mut after_do = false;
-    let mut sends = false;
+    let mut does = None;
     for token in tokens(node) {
         match token {
             SyntaxKind::THEN_KW => break,
             SyntaxKind::DO_KW => after_do = true,
-            SyntaxKind::SEND_KW if after_do => sends = true,
+            SyntaxKind::SEND_KW if after_do => does = Some(ElementKind::SendActionUsage),
+            SyntaxKind::ACCEPT_KW if after_do => does = Some(ElementKind::AcceptActionUsage),
+            // `TransitionAssignmentActionUsage` (SysML 8.2.2.18.3)
+            SyntaxKind::ASSIGN_KW if after_do => {
+                does = Some(ElementKind::AssignmentActionUsage);
+            }
             _ => {}
         }
     }
@@ -2611,10 +2624,10 @@ fn reify_effect(model: &mut Model, node: &SyntaxNode, transition: ElementId, bui
             .skip_while(|it| *it != SyntaxKind::DO_KW)
             .nth(1)
             .is_some_and(|it| it == SyntaxKind::ACTION_KW);
-    let kind = match (sends, performs) {
-        (true, _) => ElementKind::SendActionUsage,
-        (false, true) => ElementKind::PerformActionUsage,
-        (false, false) => ElementKind::ActionUsage,
+    let kind = match (does, performs) {
+        (Some(does), _) => does,
+        (None, true) => ElementKind::PerformActionUsage,
+        (None, false) => ElementKind::ActionUsage,
     };
     let effect = model.create(kind);
     model.add_owned(transition, effect);
@@ -3202,6 +3215,7 @@ fn usage_kind(
             // individual, and it says so before it says `part`.
             SNAPSHOT_KW | TIMESLICE_KW | INDIVIDUAL_KW
                 if kws.is_empty()
+                    && connector_kind(node).is_none()
                     && !tokens(node).any(|it| it.is_control_node_kw() || hands_a_body(it)) =>
             {
                 Some("OccurrenceUsage")

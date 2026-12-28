@@ -186,6 +186,7 @@ impl Workspace {
         // callers do, and it should not double every finding. A caller
         // that resolves each element exactly once says so instead, so
         // that one round does not wipe what the last one found.
+        let mut whole: Vec<usize> = Vec::new();
         if clear == Clear::TheseFiles {
             let touched: HashSet<usize> = ids
                 .iter()
@@ -194,6 +195,7 @@ impl Workspace {
             self.unresolved.retain(|u| !touched.contains(&u.file));
             self.references.retain(|r| !touched.contains(&r.file));
             // every element of these files is about to be resolved
+            whole.extend(touched.iter().copied());
             self.settled.extend(touched);
         }
 
@@ -274,6 +276,8 @@ impl Workspace {
                     ElementKind::AssignmentActionUsage => {
                         self.model.owned(id).get(1).copied().unwrap_or(id)
                     }
+                    // `do assign x := y` on the way across a transition
+                    ElementKind::TransitionUsage => self.assigned_by_the_effect_of(id),
                     _ => self.inside(id),
                 };
                 for clause in node
@@ -446,6 +450,10 @@ impl Workspace {
         self.resolve_expression_tree(ids, &mut stats);
         self.stand_in_order(ids);
         self.imply_for(ids);
+        whole.sort_unstable();
+        for file in whole {
+            self.tell_the_unread(file, &mut stats);
+        }
         stats.lookups = self.lookups - began;
         stats
     }

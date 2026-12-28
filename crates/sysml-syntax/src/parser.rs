@@ -672,6 +672,22 @@ impl Parser<'_> {
             REP_KW | LANGUAGE_KW => self.rep(cp),
             FILTER_KW => self.filter_member(cp),
             AT | AT_AT => self.metadata_annotation(cp),
+            // `ref level = 3;` in metadata sets `level` as `level = 3;` does:
+            // `MetadataBodyUsage = 'ref'? ( ':>>' | 'redefines' )?
+            // OwnedRedefinition ...` (SysML 8.2.2.27)
+            REF_KW
+                if self.in_metadata_body
+                    && self.nth_is_name(1)
+                    && self.at_anonymous_usage_from(1) =>
+            {
+                self.start_node_at(cp, USAGE);
+                self.bump();
+                self.start_node(REDEFINITION);
+                self.type_ref();
+                self.finish_node();
+                self.usage_tail();
+                self.finish_node();
+            }
             DEPENDENCY_KW => self.lead_stmt(cp, DEPENDENCY),
             CONNECT_KW | BIND_KW | ALLOCATE_KW => self.lead_stmt(cp, CONNECTOR_STMT),
             IF_KW => self.if_member(cp),
@@ -913,7 +929,16 @@ impl Parser<'_> {
         self.opt_short_name();
         let typed = matches!(self.nth(1), COLON | TYPED_KW)
             || (self.nth(1) == DEFINED_KW || self.nth_is_word(1, "typed")) && self.nth(2) == BY_KW;
-        if short && self.at(COLON) || self.at_name() && typed {
+        // and `@ typed by M` says no name (`Identification` may be empty)
+        let unnamed = self.at(TYPED_KW) || self.nth_is_word(0, "typed") && self.nth(1) == BY_KW;
+        if unnamed {
+            self.start_node(TYPING);
+            self.bump();
+            self.bump();
+            self.type_ref();
+            self.finish_node();
+            self.named = true;
+        } else if short && self.at(COLON) || self.at_name() && typed {
             self.opt_typing_name();
             self.named = true;
         } else if self.nth_starts_qualified(0) {

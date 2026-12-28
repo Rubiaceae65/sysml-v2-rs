@@ -28,6 +28,23 @@ Dates are the day the tag was cut. Anything under **Unreleased** is on
 An end that names itself is read behind `first .. then`, a bare `then` and
 `connect .. to`.
 
+### A name that is written is read, or told of
+
+`sysmlv2-syntax`, `sysmlv2-model`, `sysmlv2-semantics`
+
+- `derived perform a;`, `end exhibit s;`, `private require r;` and the like
+  look their name up: it was seen only behind a word that came first, and a
+  misspelt one passed.
+- `transition t first a do notify then b;` records the name of its effect, and
+  tells of one that is not there.
+- `do assign x := 1` in a transition is an `AssignmentActionUsage`, as SysML
+  8.2.2.18.3 has it. It was an action that did nothing, and the value was the
+  transition's.
+- `@ typed by M;` has its type, `ref v = 1;` in metadata sets `v`, and `end
+  timeslice connect a to b;` relates its two.
+- A name that nothing was made of is told of, wherever it stands
+  (`Unresolved::unread`): what is not known whole is refused, not passed over.
+
 ### A body holds what its production gives
 
 `sysmlv2-syntax`

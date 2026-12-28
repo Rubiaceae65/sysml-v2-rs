@@ -802,7 +802,7 @@ impl Workspace {
                 };
                 if let Some(window) = sysml_model::clause(node, opens) {
                     for action in carried {
-                        self.performs_what_it_names(id, action, node, opens);
+                        self.performs_what_it_names(id, action, node, opens, stats);
                         self.resolve_arguments_in(action, node, window, stats);
                     }
                 }
@@ -811,14 +811,26 @@ impl Workspace {
         }
         self.resolve_arguments_in(id, node, node.text_range(), stats);
     }
-    /// The action `do beep` performs on the way across a transition. The
-    /// name is looked up and recorded with those of the transition.
+    /// Where the value stands that the effect of a transition assigns: its
+    /// second argument. The transition itself, if its effect assigns nothing.
+    pub(crate) fn assigned_by_the_effect_of(&self, transition: ElementId) -> ElementId {
+        let effects = match self.model.maybe(transition, "effectAction") {
+            Some(Value::RefList(effects)) => effects.as_slice(),
+            _ => &[],
+        };
+        let assigns = |it: &&ElementId| self.model.kind(**it) == ElementKind::AssignmentActionUsage;
+        let assigned = effects.iter().find(assigns);
+        let assigned = assigned.and_then(|&it| self.model.owned(it).get(1).copied());
+        assigned.unwrap_or_else(|| self.inside(transition))
+    }
+    /// The action `do beep` performs on the way across a transition.
     fn performs_what_it_names(
         &mut self,
         transition: ElementId,
         action: ElementId,
         node: &SyntaxNode,
         opens: SyntaxKind,
+        stats: &mut ResolveStats,
     ) {
         if opens != SyntaxKind::DO_KW
             || self.model.kind(action) != ElementKind::PerformActionUsage
@@ -830,10 +842,23 @@ impl Workspace {
             return;
         };
         let (segments, steps) = (operand_segments(&operand), operand_chain_steps(&operand));
-        if let Some(target) = self.resolve_from(transition, &segments) {
-            let written = (segments.as_slice(), steps.as_slice());
-            self.reify_through(action, false, SyntaxKind::REFERENCES, written, target);
-        }
+        let (file, range) = (self.file_of(transition), operand.text_range());
+        let Some(target) = self.resolve_from(transition, &segments) else {
+            self.record_miss(file, range, &segments, stats);
+            return;
+        };
+        stats.resolved += 1;
+        let name_range = crate::syntax::last_name_range(&operand);
+        self.record(
+            transition,
+            file,
+            range,
+            name_range,
+            &operand_ranges(&operand),
+            target,
+        );
+        let written = (segments.as_slice(), steps.as_slice());
+        self.reify_through(action, false, SyntaxKind::REFERENCES, written, target);
     }
     /// What an action is handed by the clauses written within `window`.
     fn resolve_arguments_in(

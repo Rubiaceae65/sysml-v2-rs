@@ -118,6 +118,9 @@ pub struct Unresolved {
     /// What stands further out under the name of the very declaration that
     /// says it.
     pub past_itself: Option<ElementId>,
+    /// Whether the name was not looked up at all: it stands where the text may
+    /// have one, and nothing the reader made of the text has it.
+    pub unread: bool,
 }
 
 /// A successfully resolved reference (for go-to-definition etc.).
@@ -1348,6 +1351,12 @@ impl Workspace {
                 ),
                 None => format!("it is redefined here: {whole}"),
             });
+        }
+        if missed.unread {
+            return Some(
+                "the text is read and this name is not: nothing in the model has it. Write the statement in another way"
+                    .to_string(),
+            );
         }
         if let Some(further) = missed.past_itself {
             let whole = self.qualified_name_written(further);

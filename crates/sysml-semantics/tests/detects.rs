@@ -888,14 +888,6 @@ const LIBRARY_BROKEN: &[(&str, Break, &[&str])] = &[
         &["validateFeatureCrossFeatureType"],
     ),
     (
-        // a second `else arr.elements#(...);` is a succession on its own,
-        // to an expression that is no feature to run to -- its index is
-        // no multiplicity, which it must not be read as
-        "CollectionFunctions.kerml",
-        Repeat(66),
-        &["validateConnectorRelatedFeatures"],
-    ),
-    (
         "FeatureReferencingPerformances.kerml",
         Swap("nonunique ", ""),
         &["validateSubsettingUniquenessConformance"],

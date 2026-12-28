@@ -629,7 +629,13 @@ pub(crate) fn adapter_target(node: &SyntaxNode) -> Option<SyntaxNode> {
     let leads_with_adapter = node
         .children_with_tokens()
         .filter_map(|e| e.into_token())
-        .find(|t| !t.kind().is_trivia())
+        // `private require r;`, `derived perform a;`: what stands before
+        // the word is of the usage and not the word
+        .find(|t| {
+            let kind = t.kind();
+            let before = kind.is_modifier_kw() && kind != SyntaxKind::VARIANT_KW;
+            !(kind.is_trivia() || kind.is_visibility_kw() || before)
+        })
         .is_some_and(|t| {
             matches!(
                 t.kind(),
@@ -657,9 +663,15 @@ pub(crate) fn adapter_target(node: &SyntaxNode) -> Option<SyntaxNode> {
         return operand_after(node, SyntaxKind::SATISFY_KW)
             .filter(|it| !operand_segments(it).is_empty());
     }
-    let operand = node
-        .children()
-        .find(|c| matches!(c.kind(), SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR))?;
+    // `derived assert not c;` negates the constraint it names
+    let named = |it: &SyntaxNode| matches!(it.kind(), SyntaxKind::NAME_REF | SyntaxKind::PATH_EXPR);
+    let negated = || {
+        let not = |it: &SyntaxNode| {
+            it.kind() == SyntaxKind::UNARY_EXPR && tokens_of(it).any(|it| it == SyntaxKind::NOT_KW)
+        };
+        node.children().find(not)?.children().find(named)
+    };
+    let operand = node.children().find(named).or_else(negated)?;
     (!operand_segments(&operand).is_empty()).then_some(operand)
 }
 
