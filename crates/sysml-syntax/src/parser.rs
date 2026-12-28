@@ -1547,8 +1547,9 @@ impl Parser<'_> {
                 self.error_and_bump("this is written twice");
                 continue;
             }
+            // a typing may be said again: `FeatureSpecializationPart =
+            // FeatureSpecialization+ ..`, of which `Typings` is one
             let once = match here {
-                COLON | TYPED_KW | DEFINED_KW => Some(COLON),
                 EQ | COLON_EQ | DEFAULT_KW => Some(EQ),
                 ORDERED_KW | NONUNIQUE_KW => Some(here),
                 _ => None,
@@ -1556,7 +1557,6 @@ impl Parser<'_> {
             if let Some(once) = once {
                 if given.contains(&once) {
                     self.error(match once {
-                        COLON => "the declaration is already typed: more types are listed with `,`",
                         EQ => "the declaration is already given a value",
                         _ => "this is already said of the declaration",
                     });
@@ -1564,14 +1564,28 @@ impl Parser<'_> {
                 given.push(once);
             } else if matches!(
                 here,
-                OF_KW | FROM_KW | TO_KW | VIA_KW | THEN_KW | ELSE_KW | FIRST_KW | DO_KW | BY_KW
-                    | ACCEPT_KW | SEND_KW | ASSIGN_KW | CONNECT_KW | BIND_KW | ALLOCATE_KW
-                    | FOR_KW | AT_KW | AFTER_KW | WHEN_KW | IF_KW | COMMA | L_PAREN
-                    // KerML may type a feature again after another of
-                    // its relationships: `feature x1 subsets g typed by
-                    // A subsets f typed by B`
-                    | COLON_GT | SPECIALIZES_KW | SUBSETS_KW | CROSSES_KW | FAT_ARROW | COLON_GT_GT
-                    | REDEFINES_KW | COLON_COLON_GT | REFERENCES_KW
+                OF_KW
+                    | FROM_KW
+                    | TO_KW
+                    | VIA_KW
+                    | THEN_KW
+                    | ELSE_KW
+                    | FIRST_KW
+                    | DO_KW
+                    | BY_KW
+                    | ACCEPT_KW
+                    | SEND_KW
+                    | ASSIGN_KW
+                    | CONNECT_KW
+                    | BIND_KW
+                    | ALLOCATE_KW
+                    | FOR_KW
+                    | AT_KW
+                    | AFTER_KW
+                    | WHEN_KW
+                    | IF_KW
+                    | COMMA
+                    | L_PAREN
             ) {
                 given.clear();
             }
@@ -3000,6 +3014,9 @@ mod tests {
             "action a { variation perform action p { variant action q; } }",
             "calc def C { return part :>> r : T; return attribute v : T; }",
             "part def V { variation part p : T { variant part a; } }",
+            "part x : A : B, C;",
+            "item x defined by A defined by B subsets f redefines g;",
+            "part x : A :> f : B [2] ordered : C = 1;",
             "action a { loop action b { } until c; }",
             "action a { for i in xs { } }",
             "action a { for n : T in (1, 2) { } }",
@@ -3020,7 +3037,6 @@ mod tests {
             ("in out part x;", "one direction"),
             ("part x ordered ordered;", "written twice"),
             ("part x ordered [1] ordered;", "already said"),
-            ("part x : A : B;", "already typed"),
             ("part x = 1 = 2;", "already given a value"),
             ("part x = ;", "expected the value"),
             ("part x [1] [2];", "a multiplicity is already given"),
