@@ -283,9 +283,11 @@ impl Writer<'_> {
                 let body = model
                     .maybe(elem, "body")
                     .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    // a body cannot hold the end of the comment it is in
-                    .replace("*/", "* /");
+                    .unwrap_or_default();
+                if !can_be_written(body) {
+                    self.leave_out(elem, &indent);
+                    return;
+                }
                 let mut line = format!("{indent}{}", self.prefix(elem));
                 line.push_str(match kind {
                     K::Documentation => "doc",
@@ -322,7 +324,7 @@ impl Writer<'_> {
                 if let Some(locale) = locale {
                     let _ = write!(line, " locale {}", string(locale));
                 }
-                let _ = writeln!(self.out, "{line} {}", comment(&body, &indent));
+                let _ = writeln!(self.out, "{line} {}", comment(body, &indent));
                 return;
             }
             K::TextualRepresentation => {
@@ -333,8 +335,11 @@ impl Writer<'_> {
                 let body = model
                     .maybe(elem, "body")
                     .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .replace("*/", "* /");
+                    .unwrap_or_default();
+                if !can_be_written(body) {
+                    self.leave_out(elem, &indent);
+                    return;
+                }
                 let mut line = format!("{indent}{}rep", self.prefix(elem));
                 if let Some(short) = model
                     .maybe(elem, "declaredShortName")
@@ -349,7 +354,7 @@ impl Writer<'_> {
                     self.out,
                     "{line} language {} {}",
                     string(language),
-                    comment(&body, &indent)
+                    comment(body, &indent)
                 );
                 return;
             }
@@ -2852,24 +2857,39 @@ fn composite_by_default(kind: K, owning: K) -> bool {
     !kind.is_a(K::PortUsage)
 }
 
-/// A comment's body between `/*` and `*/`, each line after the first down
-/// a margin of `*`: what is read back from that is each line as it is,
-/// indentation and all, where a margin of spaces alone would be taken off
-/// with the indentation the lines share.
+/// Whether a comment can say `body`: it cannot hold the `*/` it ends with, nor a
+/// carriage return, which is read as the end of a line whichever way it is
+/// written.
+fn can_be_written(body: &str) -> bool {
+    !body.contains("*/") && !body.contains('\r')
+}
+
+/// A comment that says `body`, and nothing more or less: what
+/// `sysml_syntax::comment_text` leaves of it (KerML 8.2.3.3.2, Note 1). White
+/// space at the end is part of what it says, so a body without any ends right
+/// before the `*/`. Each line after the first stands behind a margin of `*`,
+/// which keeps the white space and the `*` it begins with.
 fn comment(body: &str, indent: &str) -> String {
-    let lines: Vec<&str> = body.trim().lines().collect();
-    match lines.as_slice() {
-        [] => "/* */".to_string(),
-        [one] => format!("/* {one} */"),
-        [first, rest @ ..] => {
-            let mut said = format!("/* {first}");
-            for line in rest {
-                let _ = write!(said, "\n{indent} * {line}");
-            }
-            let _ = write!(said, "\n{indent} */");
-            said
-        }
+    if body.is_empty() {
+        return "/* */".to_string();
     }
+    // behind the `/*` white space comes off, and an empty line with it
+    let below = body.starts_with([' ', '\t', '\u{c}', '\n']);
+    let mut said = String::from(if below { "/*" } else { "/* " });
+    let mut lines = body.split('\n').enumerate().peekable();
+    while let Some((at, line)) = lines.next() {
+        if at > 0 || below {
+            let _ = write!(said, "\n{indent} ");
+            match (line, lines.peek()) {
+                // the line of the `*/`
+                ("", None) => {}
+                ("", Some(_)) => said.push('*'),
+                _ => said.push_str("* "),
+            }
+        }
+        said.push_str(line);
+    }
+    said + "*/"
 }
 
 /// A string literal: quoted, with what would end it escaped.
@@ -3138,5 +3158,82 @@ mod tests {
         assert!(sysml.contains("part y : Wheel;"), "{sysml}");
         // an import names what it imports in full
         assert!(sysml.contains("private import Lib::*;"), "{sysml}");
+    }
+}
+
+#[cfg(test)]
+mod comment_tests {
+    use super::{can_be_written, comment, write};
+    use std::collections::HashMap;
+    use sysml_model::{ElementKind as K, Value};
+
+    /// Every text of up to `most` of the signs that mean something in a
+    /// comment, and one that does not.
+    fn bodies(most: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut from = 0;
+        for _ in 0..most {
+            let to = all.len();
+            for at in from..to {
+                for sign in ['a', ' ', '*', '/', '\n', '\t'] {
+                    all.push(format!("{}{sign}", all[at]));
+                }
+            }
+            from = to;
+        }
+        all
+    }
+
+    #[test]
+    fn a_comment_says_the_body_it_is_written_for() {
+        for body in bodies(6).iter().filter(|it| can_be_written(it)) {
+            for indent in ["", "    "] {
+                let written = comment(body, indent);
+                assert_eq!(&sysml_syntax::comment_text(&written), body, "{written:?}");
+                // and ends where it is meant to
+                assert_eq!(written.find("*/"), Some(written.len() - 2), "{written:?}");
+            }
+        }
+        assert_eq!(comment("said ", "  "), "/* said */");
+        assert_eq!(comment("one\n  two\n", "  "), "/* one\n   *   two\n   */");
+    }
+
+    /// A model that is written and read again has the same bodies, and one that
+    /// cannot be written is told.
+    #[test]
+    fn a_body_comes_back_as_it_was() {
+        let text = |body: &str| {
+            format!("package P {{ doc {body} comment C {body} rep R language \"x\" {body} }}")
+        };
+        let read = |text: &str| sysml_model::build_model(&sysml_syntax::parse(text));
+        let mut held = bodies(3);
+        held.extend(["a\n\n * b", "* a\n\n", " a*", "a *\n/"].map(String::from));
+        held.extend(["a*/b", "a\r\nb"].map(String::from));
+        for body in held {
+            let (mut model, roots) = read(&text("/* a */"));
+            let said: Vec<_> = model
+                .ids()
+                .filter(|&it| {
+                    [K::Documentation, K::Comment, K::TextualRepresentation]
+                        .contains(&model.kind(it))
+                })
+                .collect();
+            assert_eq!(said.len(), 3);
+            for &it in &said {
+                model.set(it, "body", Value::String(body.clone()));
+            }
+            let written = write(&model, &roots, &HashMap::new());
+            if !can_be_written(&body) {
+                assert_eq!(written.unwritten.len(), 3, "{body:?}");
+                continue;
+            }
+            assert!(written.unwritten.is_empty(), "{body:?}");
+            let (again, _) = read(&written.sysml);
+            let bodies: Vec<_> = again
+                .ids()
+                .filter_map(|it| again.maybe(it, "body").and_then(Value::as_str))
+                .collect();
+            assert_eq!(bodies, [body.as_str(); 3], "{}", written.sysml);
+        }
     }
 }
