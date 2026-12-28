@@ -5959,7 +5959,7 @@ mod tests {
         assert_eq!(model.kind(owned[1]), ElementKind::Documentation);
         assert_eq!(
             model.maybe(owned[1], "body").and_then(Value::as_str),
-            Some("The vehicle model.")
+            Some("The vehicle model. ")
         );
 
         let vehicle = owned[2];

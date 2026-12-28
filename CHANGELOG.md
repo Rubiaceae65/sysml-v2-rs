@@ -96,6 +96,10 @@ and what the model has was held to it. What differed:
   `Occurrences::InsideOf::largerSpace` (`redefines target`): their general
   `SpaceLink` has given both another name. They are read as `BinaryLink`'s;
   in any other text such a name is refused.
+- **The text of a comment** is what KerML 8.2.3.3.2, Note 1, leaves of it:
+  the white space behind `/*` with its line end, and in every further line the
+  white space, one `*` and one space. All else stands, a blank in front of
+  `*/` and a second `*` included.
 - **What is not inherited** does not hang on the order of the generals: both
   conditions of `removeRedefinedFeatures` (KerML 8.3.3.1.10) are asked. A
   feature is gone where another inherited one redefines it, and where the type

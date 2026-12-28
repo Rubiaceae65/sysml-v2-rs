@@ -14,7 +14,9 @@
 //! the comment says -- `Model` reads the body with that margin taken
 //! off -- and is idempotent.
 
-use crate::{parse_dialect, shared_indent, Dialect, SyntaxKind, SyntaxKind::*, SyntaxToken};
+use crate::{
+    is_white, parse_dialect, shared_indent, Dialect, SyntaxKind, SyntaxKind::*, SyntaxToken,
+};
 
 const INDENT: &str = "    ";
 
@@ -304,7 +306,9 @@ impl Formatter {
         // `*/` hard against the left margin would have said that the
         // margin is nothing, and every line under it would keep the
         // indentation it had.
-        let closes = rest.last().is_some_and(|line| line.trim() == "*/");
+        let closes = rest
+            .last()
+            .is_some_and(|line| line.trim_matches(is_white) == "*/");
         if closes {
             rest.pop();
         }
@@ -314,10 +318,12 @@ impl Formatter {
         let said: Vec<&str> = rest
             .iter()
             .copied()
-            .filter(|line| !line.trim().is_empty())
+            .filter(|line| !line.trim_matches(is_white).is_empty())
             .collect();
-        let starred =
-            !said.is_empty() && said.iter().all(|line| line.trim_start().starts_with('*'));
+        let starred = !said.is_empty()
+            && said
+                .iter()
+                .all(|line| line.trim_start_matches(is_white).starts_with('*'));
         let margin = if starred {
             String::new()
         } else {
@@ -325,14 +331,14 @@ impl Formatter {
         };
         for line in rest {
             self.out.push('\n');
-            if line.trim().is_empty() {
+            if line.trim_matches(is_white).is_empty() {
                 continue; // a blank line stays blank rather than padded
             }
             self.out.push_str(&indent);
             if starred {
                 // one space, so the `*` stands under the one in `/*`
                 self.out.push(' ');
-                self.out.push_str(line.trim_start());
+                self.out.push_str(line.trim_start_matches(is_white));
             } else {
                 // every line written here shares the margin, by the way
                 // the margin was arrived at
