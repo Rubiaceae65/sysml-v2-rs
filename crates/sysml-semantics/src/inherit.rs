@@ -379,6 +379,27 @@ impl Workspace {
     /// What a feature redefines: what its declaration says, and for a
     /// parameter of a behaviour or a step what stands at its place.
     pub(crate) fn redefined_by(&mut self, elem: ElementId) -> Vec<ElementId> {
+        if let Some(known) = self.redefined.get(&elem) {
+            return known.clone();
+        }
+        // asked for again while it is being worked out: types that specialize
+        // each other, and nothing is redefined by itself
+        if !self.naming.insert(elem) {
+            return Vec::new();
+        }
+        let (cut, refused) = (self.misses, self.blocked);
+        let found = self.names_as_redefined(elem);
+        self.naming.remove(&elem);
+        // an answer that leaned on nothing unfinished is one to keep
+        if self.naming.is_empty()
+            && self.in_progress.is_empty()
+            && (self.misses, self.blocked) == (cut, refused)
+        {
+            self.redefined.insert(elem, found.clone());
+        }
+        found
+    }
+    fn names_as_redefined(&mut self, elem: ElementId) -> Vec<ElementId> {
         let mut found = Vec::new();
         if let Some(node) = self.source.get(&elem).cloned() {
             let owner = self.model.owner(elem);

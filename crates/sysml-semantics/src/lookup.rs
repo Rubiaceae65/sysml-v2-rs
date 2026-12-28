@@ -66,6 +66,10 @@ impl Reach {
     }
 }
 
+/// What each namespace answered in one lookup, by the way it was searched;
+/// `None` as well while it is still being searched.
+type Walked = HashMap<(ElementId, Access, bool), Option<ElementId>>;
+
 impl Workspace {
     /// The element a whole name answers to, read from the root.
     ///
@@ -492,28 +496,90 @@ impl Workspace {
         }
         None
     }
-    /// The feature of `ty` that redefines `inherited`, directly or through
-    /// others, so that `ty` has it no longer.
+    /// What takes `inherited` from `ty`, which would inherit it: one of the two
+    /// conditions of `removeRedefinedFeatures` (KerML 8.3.3.1.10).
+    ///
+    /// 1. Another feature `ty` would inherit redefines it, directly or through
+    ///    others -- by whichever of its generals that one comes.
+    /// 2. A feature of `ty` itself redefines it, or something it redefines:
+    ///    `:>> a` takes away the `b :>> a` of a general as well.
+    ///
+    /// The second is not asked for the name of what is redefined, which `ty`
+    /// has not lost while that is being named.
     fn redefined_away(&mut self, ty: ElementId, inherited: ElementId) -> Option<ElementId> {
         if !self.model.kind(inherited).is_a(ElementKind::Feature) {
             return None;
         }
-        for own in self.model.owned(ty).to_vec() {
-            if !self.model.kind(own).is_a(ElementKind::Feature) {
-                continue;
-            }
-            let mut open = self.redefined_by(own);
-            let mut seen = HashSet::new();
-            while let Some(it) = open.pop() {
-                if it == inherited {
+        if self.naming_redefined != Some(ty) {
+            let older = self.all_redefined(inherited);
+            for own in self.features_of(ty) {
+                let direct = self.redefined_by(own);
+                if direct.iter().any(|it| older.contains(it)) {
                     return Some(own);
-                }
-                if seen.insert(it) {
-                    open.extend(self.redefined_by(it));
                 }
             }
         }
+        let mut open = self.supertypes_of(ty);
+        let mut seen = HashSet::from([ty]);
+        while let Some(general) = open.pop() {
+            if !seen.insert(general) {
+                continue;
+            }
+            for other in self.features_of(general) {
+                if other != inherited
+                    && self.visibility(other) != Vis::Private
+                    && self.all_redefined(other).contains(&inherited)
+                    && self.still_reaches(ty, other)
+                {
+                    return Some(other);
+                }
+            }
+            open.extend(self.supertypes_of(general));
+        }
         None
+    }
+    /// Whether `feature` comes down to `ty` by a way on which no type has put
+    /// a feature of its own in its place: one that is gone takes nothing away.
+    fn still_reaches(&mut self, ty: ElementId, feature: ElementId) -> bool {
+        let from = self.model.owner(feature);
+        let older = self.all_redefined(feature);
+        let mut open = self.supertypes_of(ty);
+        let mut seen = HashSet::from([ty]);
+        while let Some(general) = open.pop() {
+            if Some(general) == from {
+                return true;
+            }
+            if !seen.insert(general) {
+                continue;
+            }
+            let replaced = self.features_of(general).into_iter().any(|own| {
+                let direct = self.redefined_by(own);
+                direct.iter().any(|it| older.contains(it))
+            });
+            if !replaced {
+                open.extend(self.supertypes_of(general));
+            }
+        }
+        false
+    }
+    /// The features a type owns.
+    fn features_of(&self, ty: ElementId) -> Vec<ElementId> {
+        let owned = self.model.owned(ty).iter().copied();
+        owned
+            .filter(|&it| self.model.kind(it).is_a(ElementKind::Feature))
+            .collect()
+    }
+    /// A feature and all it redefines, directly or through others
+    /// (`allRedefinedFeatures`).
+    fn all_redefined(&mut self, feature: ElementId) -> HashSet<ElementId> {
+        let mut all = HashSet::new();
+        let mut open = vec![feature];
+        while let Some(it) = open.pop() {
+            if all.insert(it) {
+                open.extend(self.redefined_by(it));
+            }
+        }
+        all
     }
     /// Whether a namespace belongs to an invocation, where no name written in
     /// an expression is looked up.
@@ -559,7 +625,7 @@ impl Workspace {
     }
     /// Look up `name` as a member of `ns`.
     pub(crate) fn lookup(&mut self, ns: ElementId, name: &str, reach: Reach) -> Option<ElementId> {
-        let mut guard = HashSet::new();
+        let mut guard = Walked::new();
         self.lookup_guarded(ns, name, reach, &mut guard)
     }
 
@@ -573,11 +639,16 @@ impl Workspace {
         ns: ElementId,
         name: &str,
         reach: Reach,
-        guard: &mut HashSet<(ElementId, Access, bool)>,
+        guard: &mut Walked,
     ) -> Option<ElementId> {
-        if !guard.insert((ns, reach.access, reach.inherited)) {
-            return None;
+        // A type two generals share answers both of them the same: the second
+        // is not told that it has nothing. Only one still being walked, in a
+        // circle of generals or imports, has no answer yet.
+        let asked = (ns, reach.access, reach.inherited);
+        if let Some(known) = guard.get(&asked) {
+            return *known;
         }
+        guard.insert(asked, None);
         // An alias was set aside for being too deep to work out here, and
         // everything until the outermost alias takes it up again is held
         // back and asked again afterwards. Searching on would only pay for
@@ -600,6 +671,7 @@ impl Workspace {
         self.walking += 1;
         let found = self.lookup_walk(ns, name, reach, guard);
         self.walking -= 1;
+        guard.insert(asked, found);
         found
     }
 
@@ -608,7 +680,7 @@ impl Workspace {
         ns: ElementId,
         name: &str,
         reach: Reach,
-        guard: &mut HashSet<(ElementId, Access, bool)>,
+        guard: &mut Walked,
     ) -> Option<ElementId> {
         // Direct members and aliases, in the order they are written.
         let mut candidates = self.members_named(ns, name);
@@ -671,29 +743,25 @@ impl Workspace {
             // `inheritedMemberships` is `removeRedefinedFeatures(...)` (KerML
             // 8.3.3.1.10): what a feature of the type stands in the place
             // of is no member of it, under any name
-            let mut left = Vec::new();
+            let (mut left, mut gone) = (Vec::new(), Vec::new());
             for hit in hits {
-                // the name of what is redefined is looked up for the type
-                // that has not lost it yet
-                let by = match self.naming_redefined {
-                    Some(ty) if ty == ns => None,
-                    _ => self.redefined_away(ns, hit),
-                };
-                let Some(by) = by else {
-                    left.push(hit);
-                    continue;
-                };
+                match self.redefined_away(ns, hit) {
+                    None => left.push(hit),
+                    Some(by) => gone.push((hit, by)),
+                }
+            }
+            if left.is_empty() && !gone.is_empty() {
                 // The standard's own libraries name by `redefines source`
                 // what a general of the type has given another name
                 if self.naming_redefined.is_some() && self.in_standard_library(self.origin) {
-                    self.lenient.push((self.origin, hit));
-                    left.push(hit);
-                    continue;
-                }
-                // of an outermost lookup alone: the ones made on the way say
-                // nothing of the name that was asked for
-                if self.depth <= 1 {
-                    self.passed_over = self.passed_over.or(Some((hit, by)));
+                    for (hit, _) in gone {
+                        self.lenient.push((self.origin, hit));
+                        left.push(hit);
+                    }
+                } else if self.depth <= 1 {
+                    // of an outermost lookup alone: the ones made on the way
+                    // say nothing of the name that was asked for
+                    self.passed_over = self.passed_over.or(gone.first().copied());
                 }
             }
             hits = left;

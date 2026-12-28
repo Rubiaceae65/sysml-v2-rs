@@ -168,3 +168,54 @@ fn only_the_standard_names_what_is_gone() {
         );
     }
 }
+
+/// Both conditions of `removeRedefinedFeatures`, in whichever order the
+/// generals stand: what another inherited feature redefines is gone, and so is
+/// what redefines the same feature as one of the type's own.
+#[test]
+fn what_is_gone_does_not_hang_on_the_order_of_the_generals() {
+    let types = "classifier O { feature e; feature f; } classifier A :> O { feature d :>> e; }
+        classifier C :> O;";
+    for generals in ["A, C", "C, A"] {
+        for (body, asked, expected) in [
+            ("feature k = e;", "e", None),
+            ("feature k = d;", "d", Some("P::A::d")),
+            ("feature k = f;", "f", Some("P::O::f")),
+            ("feature n :>> O::e; feature k = d;", "d", None),
+            ("feature n :>> d; feature k = e;", "e", None),
+        ] {
+            let text = format!("package P {{ {types} classifier X :> {generals} {{ {body} }} }}");
+            assert_eq!(
+                leads("m.kerml", &text, asked).as_deref(),
+                expected,
+                "{text}"
+            );
+        }
+    }
+}
+
+/// Types that specialize each other end the walk.
+#[test]
+fn generals_in_a_circle_end() {
+    let text = "package P { classifier A :> B { feature a :>> b; } classifier B :> A { feature b :>> a; feature k = b; } }";
+    assert_eq!(leads("m.kerml", text, "b").as_deref(), Some("P::B::b"));
+}
+
+/// What a general has replaced is not there to take anything away: `G` has its
+/// own `p` for `both`, so the `q` that comes by `C` stays.
+#[test]
+fn what_is_gone_takes_nothing_away() {
+    let types =
+        "classifier O { feature p; feature q; } classifier A :> O { feature both :>> p, q; }
+        classifier G :> A { feature x :>> O::p; } classifier C :> O;";
+    for (generals, expected) in [
+        ("G, C", Some("P::O::q")),
+        ("C, G", Some("P::O::q")),
+        ("A, C", None),
+        ("C, A", None),
+    ] {
+        let text =
+            format!("package P {{ {types} classifier X :> {generals} {{ feature k = q; }} }}");
+        assert_eq!(leads("m.kerml", &text, "q").as_deref(), expected, "{text}");
+    }
+}

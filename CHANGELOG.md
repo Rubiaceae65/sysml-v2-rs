@@ -96,6 +96,11 @@ and what the model has was held to it. What differed:
   `Occurrences::InsideOf::largerSpace` (`redefines target`): their general
   `SpaceLink` has given both another name. They are read as `BinaryLink`'s;
   in any other text such a name is refused.
+- **What is not inherited** does not hang on the order of the generals: both
+  conditions of `removeRedefinedFeatures` (KerML 8.3.3.1.10) are asked. A
+  feature is gone where another inherited one redefines it, and where the type
+  has its own for the same redefined feature. A type two generals share answers
+  both of them in one lookup; the second was told it had nothing.
 - **Terminates in a state.** `then terminate;` in the body of a state runs
   into the terminate, as `then action stop terminate;` did (SysML 7.18.3); it
   was refused.

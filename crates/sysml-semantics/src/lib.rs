@@ -464,6 +464,10 @@ pub struct Workspace {
     /// The features of the standard's libraries that redefine by a name
     /// their type no longer has, each with what it names.
     lenient: Vec<(ElementId, ElementId)>,
+    /// What a feature redefines, directly: see `redefined_by`.
+    redefined: HashMap<ElementId, Vec<ElementId>>,
+    /// The features whose redefinitions are being worked out.
+    naming: HashSet<ElementId>,
     /// The elements whose cached supertypes or semantic bases were
     /// worked out while a name was missing, and so are only as
     /// complete as the workspace was at the time.
@@ -547,6 +551,8 @@ impl Clone for Workspace {
             wrong_kind: None,
             passed_over: None,
             lenient: Vec::new(),
+            redefined: HashMap::new(),
+            naming: HashSet::new(),
             incomplete: self.incomplete.clone(),
             origin: self.root,
             imports: self.imports.clone(),
@@ -607,6 +613,8 @@ impl Workspace {
             wrong_kind: None,
             passed_over: None,
             lenient: Vec::new(),
+            redefined: HashMap::new(),
+            naming: HashSet::new(),
             incomplete: HashSet::new(),
             origin: root,
             imports: HashMap::new(),

@@ -52,6 +52,7 @@ impl Workspace {
         // specification's constraints to a model that could have
         // answered them.
         self.globals.retain(|_, found| found.is_some());
+        self.redefined.clear();
     }
     /// Resolve every explicit relationship target in the workspace and
     /// reify the relationship elements.
