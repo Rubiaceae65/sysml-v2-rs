@@ -105,6 +105,10 @@ and what the model has was held to it. What differed:
   other, the type is given that one's. A value of an enumeration, and any
   variant, has what its definition has; the trigger of a transition is its
   `accepter`.
+- **What a usage without a name is called.** By what it refers to only where
+  `namingFeature` says so: a performed action, what a requirement assumes,
+  requires, frames or verifies, and a variant. `render asTabs;` has no name,
+  and hides no `asTabs` further out.
 - **Two spellings, one thing.** `=>` is read as `crosses` is (SysML 8.2.2.1.2,
   KerML 8.2.2.7): `end part p => a.b;` lost its name and what it crosses. And
   `@n : M` as `metadata n : M` is (SysML 8.2.2.27): it was refused, or, with a

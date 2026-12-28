@@ -1210,32 +1210,35 @@ impl Workspace {
         // `do senseTemperature { out temp; }` is a statement rather than a
         // usage, and answers to what it performs all the same
         if node.kind() == SyntaxKind::CONTROL_STMT {
+    /// Whether a usage without a name is called as what it refers to
+    /// (`namingFeature` of `PerformActionUsage`, of a `ConstraintUsage` in a
+    /// `RequirementConstraintMembership`, and of a `Usage` that is a variant).
+    fn is_called_by_what_it_refers_to(&self, elem: ElementId) -> bool {
+        let kind = self.model.kind(elem);
+        let role = self.model.member_role(elem).map(sysml_model::membership_of);
+        kind.is_a(ElementKind::PerformActionUsage)
+            || role == Some(ElementKind::VariantMembership)
+            || kind.is_a(ElementKind::ConstraintUsage)
+                && role.is_some_and(|it| it.is_a(ElementKind::RequirementConstraintMembership))
+    }
             return adapter_target_segments(node).and_then(|segments| segments.last().cloned());
         }
         if node.kind() != SyntaxKind::USAGE {
             return None;
         }
         for (part, targets) in relationship_parts(node) {
-            if matches!(part, SyntaxKind::REDEFINITION | SyntaxKind::REFERENCES) {
-                if let Some(target) = targets.first() {
-                    return target.segments.last().cloned();
-                }
+            let names = match part {
+                SyntaxKind::REDEFINITION => true,
+                SyntaxKind::REFERENCES => by_reference,
+                _ => false,
+            };
+            if let Some(target) = targets.first().filter(|_| names) {
+                return target.segments.last().cloned();
             }
         }
-        // `satisfy r by p;` refers to `r` and is not called after it:
-        // what names a constraint after the one it refers to is being an
-        // assumption or a requirement of another (SysML 8.3.20.4)
-        if self
-            .model
-            .kind(elem)
-            .is_a(ElementKind::SatisfyRequirementUsage)
-        {
-            return None;
-        }
-        // `perform providePower.generateTorque;` subsets the performed
-        // feature, so the usage answers to `generateTorque` -- the same
-        // target `supertypes_of` already inherits members through.
-        if let Some(segments) = adapter_target_segments(node) {
+        // `perform providePower.generateTorque;` refers to the action by the
+        // name written behind the word
+        if let Some(segments) = adapter_target_segments(node).filter(|_| by_reference) {
             return segments.last().cloned();
         }
         let leads_with_return = node
@@ -1246,6 +1249,10 @@ impl Workspace {
         if leads_with_return {
             return Some("result".to_string());
         }
+        // `Feature::namingFeature` is what a feature redefines first. What it
+        // refers to names it where the standard says so, and nowhere else: a
+        // `render asTabs;` has no name
+        let by_reference = self.is_called_by_what_it_refers_to(elem);
         None
     }
 }
