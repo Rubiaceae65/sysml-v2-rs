@@ -6,8 +6,8 @@ use sysml_semantics::Workspace;
 const TYPES: &str = "attribute def Real; part def Wheel; part def Vehicle { attribute mass : Real; part wheels : Wheel; } \
     individual part def Car1 :> Vehicle; part def Ship { attribute draught : Real; }";
 
-/// The names that lead nowhere, and the constraints of the standard that are
-/// broken.
+/// The names that lead nowhere or, of a redefinition, to what no general has,
+/// and the constraints of the standard that are broken.
 fn read(text: &str) -> (Vec<String>, Vec<String>) {
     let mut ws = Workspace::new();
     let library = concat!(env!("CARGO_MANIFEST_DIR"), "/../sysml-stdlib/library");
@@ -16,7 +16,11 @@ fn read(text: &str) -> (Vec<String>, Vec<String>) {
     ws.resolve_files(&[file]);
     assert_eq!(ws.file_parse(file).errors(), [], "{text}");
     let missed = ws.unresolved().iter().filter(|it| it.file == file);
-    let missed: Vec<String> = missed.map(|it| it.name.clone()).collect();
+    let mut missed: Vec<String> = missed.map(|it| it.name.clone()).collect();
+    let beside = ws.redefined_beside_the_type().into_iter();
+    let beside = beside.filter(|it| it.file == file);
+    let whole = ws.file_parse(file).syntax().text().to_string();
+    missed.extend(beside.map(|it| whole[std::ops::Range::<usize>::from(it.range)].to_string()));
     let broken = match missed.is_empty() {
         true => ws
             .check_rules(&[file])

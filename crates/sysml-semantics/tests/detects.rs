@@ -469,6 +469,13 @@ fn a_name_declared_again_is_said_where_it_is_repeated() {
 /// at once reach little that is new. Breaking the standard library
 /// rather than a model reaches a few more, next door.
 ///
+/// Four constraints no text can break any more, since what breaks them has no
+/// place by the grammar and is not read: a control node outside an action,
+/// `entry` outside a state, an `if` that goes on to nothing, a message in a
+/// message (`validateControlNodeOwningType`,
+/// `validateStateSubactionMembershipOwningType`,
+/// `validateIfActionUsageParameters`, `validateFlowPayloadFeature`).
+///
 /// Each row is one break, the file it is made in, and constraints that
 /// must notice. Others may notice too -- one keyword can be wrong several
 /// ways at once -- so the named ones must be among what fires rather than
@@ -526,23 +533,16 @@ const MUTATED: &[(&str, Break, &[&str])] = &[
     ),
     (
         "ConnectionTest.sysml",
-        Swap("then ", "; //"),
+        Swap(
+            "succession s1 : AB first a then b",
+            "connection s1 : AB connect (a, b, a)",
+        ),
         &["validateConnectorBinarySpecialization"],
-    ),
-    (
-        "ControlNodeTest.sysml",
-        Swap("action def ", "part def "),
-        &["validateControlNodeOwningType"],
     ),
     (
         "Features.kerml",
         Swap("composite ", "portion "),
         &["validateFeaturePortionNotVariable"],
-    ),
-    (
-        "Conditional Succession Example-2.sysml",
-        Swap("then ", "; //"),
-        &["validateIfActionUsageParameters"],
     ),
     (
         "RootPackageTest.sysml",
@@ -594,11 +594,6 @@ const MUTATED: &[(&str, Break, &[&str])] = &[
         &["validateStakeholderMembershipOwningType"],
     ),
     (
-        "AssignmentTest.sysml",
-        Swap("state def ", "part def "),
-        &["validateStateSubactionMembershipOwningType"],
-    ),
-    (
         "VariabilityTest.sysml",
         Swap("variation ", ""),
         &["validateVariantMembershipOwningNamespace"],
@@ -645,7 +640,7 @@ const MUTATED: &[(&str, Break, &[&str])] = &[
     ),
     (
         "TradeStudyTest.sysml",
-        Swap("in ", "inout "),
+        Swap("return part ", "return in part "),
         &["validateParameterMembershipParameterDirection"],
     ),
     (
@@ -723,11 +718,6 @@ const MUTATED: &[(&str, Break, &[&str])] = &[
         "ExtendedOccurrences.kerml",
         Repeat(19),
         &["validateExpressionResultParameterMembership"],
-    ),
-    (
-        "SysML v2 Spec Annex A SimpleVehicleModel.sysml",
-        Drop(817),
-        &["validateFlowPayloadFeature"],
     ),
     (
         // `then done;` twice: the join has two successions out of it
