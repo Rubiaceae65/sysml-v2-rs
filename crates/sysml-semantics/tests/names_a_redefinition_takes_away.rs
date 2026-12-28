@@ -307,6 +307,32 @@ fn the_trigger_of_a_transition_is_its_accepter() {
     }
 }
 
+/// The nearest of a name is the one, and where that is the declaration the
+/// name is written in, no name leads past it (KerML 8.2.3.5.4).
+#[test]
+fn a_name_does_not_lead_past_its_own_declaration() {
+    for (said, written) in [
+        ("attribute mass :> NAME;", "mass"),
+        ("in size : NAME;", "size"),
+        ("attribute <m> mass subsets NAME;", "mass"),
+    ] {
+        let read = |name: &str| {
+            let mut ws = Workspace::new();
+            let said = said.replace("NAME", name);
+            let text = format!(
+                "package P {{ attribute mass; attribute def size; action def A {{ {said} }} }}"
+            );
+            let file = ws.add_file("m.sysml", &text);
+            ws.resolve_all();
+            let missed = ws.unresolved().first().map(|it| it.range);
+            missed.map(|range| ws.wrong_kind_at(file, range).unwrap_or_default())
+        };
+        let told = read(written).expect(said);
+        assert!(told.contains(&format!("write `P::{written}`")), "{told}");
+        assert_eq!(read(&format!("P::{written}")), None, "{said}");
+    }
+}
+
 /// A type is asked once and not once for each way to it: forty diamonds, one
 /// on the other, have 2^40 ways from the last to the first, and every one
 /// redefines what the one above it has.

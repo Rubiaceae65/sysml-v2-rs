@@ -115,6 +115,9 @@ pub struct Unresolved {
     /// What the name of something redefined would reach beside the type, where
     /// no general of it has one of that name.
     pub beside: Option<ElementId>,
+    /// What stands further out under the name of the very declaration that
+    /// says it.
+    pub past_itself: Option<ElementId>,
 }
 
 /// A successfully resolved reference (for go-to-definition etc.).
@@ -485,6 +488,8 @@ pub struct Workspace {
     /// What the last name of something redefined reaches beside the type; see
     /// [`Unresolved::beside`].
     beside: Option<ElementId>,
+    /// See [`Unresolved::past_itself`].
+    past_itself: Option<ElementId>,
     /// The features of the standard's libraries that redefine by a name
     /// their type no longer has, each with what it names.
     lenient: Vec<(ElementId, ElementId)>,
@@ -581,6 +586,7 @@ impl Clone for Workspace {
             wrong_kind: None,
             passed_over: None,
             beside: None,
+            past_itself: None,
             lenient: Vec::new(),
             redefined: HashMap::new(),
             stands_in: HashMap::new(),
@@ -646,6 +652,7 @@ impl Workspace {
             wrong_kind: None,
             passed_over: None,
             beside: None,
+            past_itself: None,
             lenient: Vec::new(),
             redefined: HashMap::new(),
             stands_in: HashMap::new(),
@@ -1341,6 +1348,12 @@ impl Workspace {
                 ),
                 None => format!("it is redefined here: {whole}"),
             });
+        }
+        if let Some(further) = missed.past_itself {
+            let whole = self.qualified_name_written(further);
+            return Some(format!(
+                "a name leads to the nearest of that name, and here that is the declaration it is written in: give that another name, or write `{whole}` for the one further out"
+            ));
         }
         if let (None, Some(beside)) = (missed.wrong_kind, missed.beside) {
             let whole = self.qualified_name_written(beside);

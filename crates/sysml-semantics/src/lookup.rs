@@ -154,6 +154,7 @@ impl Workspace {
         if self.depth == 0 {
             self.passed_over = None;
             self.beside = None;
+            self.past_itself = None;
         }
         self.depth += 1;
         // Kept for the whole walk and put back afterwards: an import
@@ -185,6 +186,11 @@ impl Workspace {
             let names_itself = self.model.name(elem) == segments.last().map(String::as_str);
             (may_name_itself && names_itself).then_some(hit)
         });
+        // `in size : size;`: the nearest of the name is the declaration that
+        // says it, and no name leads past it (KerML 8.2.3.5.4). What stands
+        // further out has a longer one.
+        let past = found.filter(|&hit| self.leads_past_itself(elem, segments, hit, in_value));
+        let found = found.filter(|_| past.is_none());
         // "The metaclass of the memberElement must conform to the
         // expected metaclass in the context of the name resolution ...
         // if the resulting Element does not have the proper type for
@@ -205,6 +211,9 @@ impl Workspace {
             self.naming_redefined = naming;
             self.beside =
                 beside.filter(|&hit| expected.is_none_or(|kind| self.model.kind(hit).is_a(kind)));
+        }
+        if self.depth == 1 && past.is_some() {
+            self.past_itself = past;
         }
         self.depth -= 1;
         // an outermost lookup's, for the miss recorded after it: the
@@ -304,6 +313,7 @@ impl Workspace {
         stats.unresolved += 1;
         let wrong_kind = self.wrong_kind.take();
         let redefined = self.passed_over.take();
+        let past_itself = self.past_itself.take();
         let beside = self.beside.take().filter(|_| redefined.is_none());
         // Read from the smallest node holding the name rather than the
         // whole file: rendering the file per miss made a file of many
@@ -336,6 +346,7 @@ impl Workspace {
             wrong_kind,
             redefined,
             beside,
+            past_itself,
         });
     }
     /// Record a resolved reference, and with it every earlier segment of
@@ -379,6 +390,26 @@ impl Workspace {
                 from,
             });
         }
+    }
+    /// Whether `found` was reached only by leaving out the declaration the
+    /// name is written on, which is nearer.
+    fn leads_past_itself(
+        &mut self,
+        elem: ElementId,
+        segments: &[String],
+        found: ElementId,
+        in_value: bool,
+    ) -> bool {
+        let [name] = segments else {
+            return false;
+        };
+        found != elem
+            && !in_value
+            && self.model.name(elem) == Some(name.as_str())
+            && self.redefines_in(elem).is_none()
+            && self.end_context(elem).is_none()
+            && !self.in_standard_library(elem)
+            && self.resolve_segments(elem, segments, None) == Some(elem)
     }
     fn resolve_segments(
         &mut self,
@@ -1179,6 +1210,17 @@ impl Workspace {
         names.extend(self.model.own_short_name(elem).map(String::from));
         names
     }
+    /// Whether a usage without a name is called as what it refers to
+    /// (`namingFeature` of `PerformActionUsage`, of a `ConstraintUsage` in a
+    /// `RequirementConstraintMembership`, and of a `Usage` that is a variant).
+    fn is_called_by_what_it_refers_to(&self, elem: ElementId) -> bool {
+        let kind = self.model.kind(elem);
+        let role = self.model.member_role(elem).map(sysml_model::membership_of);
+        kind.is_a(ElementKind::PerformActionUsage)
+            || role == Some(ElementKind::VariantMembership)
+            || kind.is_a(ElementKind::ConstraintUsage)
+                && role.is_some_and(|it| it.is_a(ElementKind::RequirementConstraintMembership))
+    }
     /// Effective name of an unnamed feature from its first redefinition (or
     /// reference-subsetting) target's last segment. An unnamed `return`
     /// parameter is implicitly named `result` (KerML function semantics).
@@ -1210,22 +1252,15 @@ impl Workspace {
         // `do senseTemperature { out temp; }` is a statement rather than a
         // usage, and answers to what it performs all the same
         if node.kind() == SyntaxKind::CONTROL_STMT {
-    /// Whether a usage without a name is called as what it refers to
-    /// (`namingFeature` of `PerformActionUsage`, of a `ConstraintUsage` in a
-    /// `RequirementConstraintMembership`, and of a `Usage` that is a variant).
-    fn is_called_by_what_it_refers_to(&self, elem: ElementId) -> bool {
-        let kind = self.model.kind(elem);
-        let role = self.model.member_role(elem).map(sysml_model::membership_of);
-        kind.is_a(ElementKind::PerformActionUsage)
-            || role == Some(ElementKind::VariantMembership)
-            || kind.is_a(ElementKind::ConstraintUsage)
-                && role.is_some_and(|it| it.is_a(ElementKind::RequirementConstraintMembership))
-    }
             return adapter_target_segments(node).and_then(|segments| segments.last().cloned());
         }
         if node.kind() != SyntaxKind::USAGE {
             return None;
         }
+        // `Feature::namingFeature` is what a feature redefines first. What it
+        // refers to names it where the standard says so, and nowhere else: a
+        // `render asTabs;` has no name
+        let by_reference = self.is_called_by_what_it_refers_to(elem);
         for (part, targets) in relationship_parts(node) {
             let names = match part {
                 SyntaxKind::REDEFINITION => true,
@@ -1249,10 +1284,6 @@ impl Workspace {
         if leads_with_return {
             return Some("result".to_string());
         }
-        // `Feature::namingFeature` is what a feature redefines first. What it
-        // refers to names it where the standard says so, and nowhere else: a
-        // `render asTabs;` has no name
-        let by_reference = self.is_called_by_what_it_refers_to(elem);
         None
     }
 }
