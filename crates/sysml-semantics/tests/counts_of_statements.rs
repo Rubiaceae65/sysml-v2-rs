@@ -105,3 +105,41 @@ fn a_name_behind_how_a_usage_is_is_its_name() {
         assert_eq!(named.count(), 1, "{written}");
     }
 }
+
+/// `accept [3] S;` (`PayloadFeature = .. | OwnedMultiplicity OwnedFeatureTyping`), and what is performed, exhibited or
+/// satisfied behind a `#M`: the count was in the tree and in no model.
+#[test]
+fn a_count_before_a_type_and_behind_a_keyword_of_the_model_is_read() {
+    use sysml_model::{ElementKind as K, Value};
+    for (text, kind) in [
+        ("action a accept [3] S;", K::ReferenceUsage),
+        ("action def A { accept [3] S via x; }", K::ReferenceUsage),
+        (
+            "state def B { state s; transition t first s accept [3] S then s; }",
+            K::ReferenceUsage,
+        ),
+        ("action def A { #M perform x [3]; }", K::PerformActionUsage),
+        ("action def A { #M event oc [3]; }", K::EventOccurrenceUsage),
+        (
+            "part def R { #M satisfy rq [3] by p; }",
+            K::SatisfyRequirementUsage,
+        ),
+    ] {
+        let mut ws = sysml_semantics::Workspace::new();
+        let text = format!(
+            "package P {{ metadata def M; item def S; action x; occurrence oc; requirement rq; part p; {text} }}"
+        );
+        ws.add_file("m.sysml", &text);
+        ws.resolve_all();
+        assert!(ws.unresolved().is_empty(), "{text}: {:?}", ws.unresolved());
+        let model = ws.model();
+        let three = model
+            .ids()
+            .find(|&it| model.maybe(it, "value") == Some(&Value::Int(3)));
+        let range = model
+            .owner(three.unwrap_or_else(|| panic!("{text}")))
+            .unwrap();
+        assert_eq!(model.kind(range), K::MultiplicityRange, "{text}");
+        assert_eq!(model.kind(model.owner(range).unwrap()), kind, "{text}");
+    }
+}

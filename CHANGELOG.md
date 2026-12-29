@@ -24,6 +24,8 @@ says. These lost something without a word, or were refused:
 | `if g then [0..3] b;`, `else [0..3] b;`, `transition t first a then [0..3] b;` | the count was the transition's |
 | the same with a name, `then n ::> b` | the end was no end |
 | `flow of [2] T from ..`, `of p [2] : T` | the payload was lost, and its count the flow's; or its name and type |
+| `accept [2] S` | the count and the type were nobody's |
+| `#M perform a [3];`, and so for `event`, `satisfy`, `exhibit` | the count was an index into `a` |
 | `connect (a, [1..4] b)`, `connect (a, n ::> b)` | refused, where the first end had neither |
 | `connection connect [1] a to b;`, and so for `interface`, `binding`, `allocation` and KerML's `from` and `of` | refused: the word was taken for a name |
 | `binding n ::> a = b;`, `binding c of n ::> a = b;`, `succession n ::> a then b;` | the name was the connector's |

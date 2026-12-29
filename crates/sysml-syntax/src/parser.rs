@@ -619,6 +619,16 @@ impl Parser<'_> {
         // OwnedFeatureTyping OwnedMultiplicity?`. Only where what is counted
         // is specialized behind the brackets, `accept s [3] : K;`, is the
         // name the payload's: `MultiplicityPart FeatureSpecialization+`.
+        if self.at(L_BRACKET) {
+            // `accept [2] K;`: `OwnedMultiplicity OwnedFeatureTyping`
+            self.multiplicity();
+            if self.at_name() || self.at(DOLLAR) {
+                self.start_node(TYPING);
+                self.type_ref();
+                self.finish_node();
+            }
+            return;
+        }
         let after = self.behind_a_count(1);
         let names_the_payload = matches!(
             self.nth(after),
@@ -1745,6 +1755,21 @@ impl Parser<'_> {
             flowing =
                 after_flow || flowing && (previous.is_modifier_kw() || previous.is_visibility_kw());
             let after_connect = matches!(previous, CONNECT_KW | ALLOCATE_KW);
+            // `#M perform a [3];`: the brackets count what is performed, as
+            // they do without the `#M` ([`Self::adapter_usage`])
+            let adapts = matches!(
+                previous,
+                PERFORM_KW
+                    | EXHIBIT_KW
+                    | EVENT_KW
+                    | INCLUDE_KW
+                    | SATISFY_KW
+                    | ASSERT_KW
+                    | ASSUME_KW
+                    | REQUIRE_KW
+                    | VERIFY_KW
+                    | FRAME_KW
+            );
             let after_do = previous == DO_KW;
             previous = here;
             let may_declare = throughout || licensed;
@@ -2022,7 +2047,9 @@ impl Parser<'_> {
                     // `action q if c action t { }`: a named `if` is handed
                     // its body as one without a name is
                     hands |= names_a_node && self.guard;
+                    self.plain_target = adapts;
                     self.expression();
+                    self.plain_target = false;
                     operand = true;
                 }
                 _ => self.error_and_bump(format!(
