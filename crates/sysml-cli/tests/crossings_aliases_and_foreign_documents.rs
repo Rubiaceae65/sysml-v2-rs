@@ -122,7 +122,9 @@ fn the_cross_multiplicity_of_a_connectors_end_is_written_in_front_of_it() {
     says(&sysml, &["connection m : M connect [1] a to [0..1] b;"]);
 }
 
-/// A cross feature that has a name has it said before the multiplicity.
+/// A cross feature that has a name has it said before the multiplicity, and
+/// the end is declared in the body: the clause of a connector has a place
+/// for the multiplicity alone (`OwnedCrossMultiplicity`).
 #[test]
 fn a_cross_feature_that_has_a_name_says_it_before_its_multiplicity() {
     let mut doc = document("m.sysml", CONNECTED);
@@ -137,7 +139,10 @@ fn a_cross_feature_that_has_a_name_says_it_before_its_multiplicity() {
     let w = written_from(&doc, true);
     says(
         &w.sysml,
-        &["connection m : M connect inCart [1] a to [0..1] b;"],
+        &[
+            "end inCart [1] ref ::> S::a [1..1];",
+            "end [0..1] ref ::> S::b [1..1];",
+        ],
     );
     assert!(w.unwritten.is_empty(), "{:?}", w.unwritten);
 }
