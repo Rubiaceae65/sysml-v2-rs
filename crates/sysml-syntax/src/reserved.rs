@@ -152,7 +152,10 @@ pub(crate) fn as_names(root: &SyntaxNode) -> Vec<Diagnostic> {
             let [before, word, after] = three else {
                 continue;
             };
-            let payload = before.kind == ACCEPT_KW && says_what_a_feature_is(after.kind);
+            // and `flow of accept [2] : T`, whose payload is counted before
+            // its type
+            let payload =
+                matches!(before.kind, ACCEPT_KW | OF_KW) && says_what_a_feature_is(after.kind);
             // The effect of a transition, and a node after `then`: parts of
             // a statement, whose own name they are not.
             let declared = node.kind() == CONTROL_STMT
@@ -319,9 +322,10 @@ fn named_by_its_last_keyword(parts: &[Part]) -> Option<SyntaxToken> {
     // ..`), whose name or reference stands behind them.
     let counts_an_end = next == MULTIPLICITY
         && joins_an_end(word.kind)
-        && parts.get(keywords + 1).is_some_and(|end| {
-            matches!(end.kind, NAME_REF | PATH_EXPR | USAGE) && end.word.is_none()
-        });
+        && parts
+            .get(keywords + 1)
+            .and_then(|end| end.element.as_ref()?.as_node())
+            .is_some_and(is_an_end);
     if counts_an_end {
         return None;
     }
@@ -442,6 +446,16 @@ fn joins(word: SyntaxKind) -> bool {
             | QUESTION_QUESTION
             | FAT_ARROW
     )
+}
+
+/// Whether a part of a connector is an end it names: a reference, or
+/// `n ::> a`. `end connect [1] part x;` goes on to a declaration.
+fn is_an_end(part: &SyntaxNode) -> bool {
+    matches!(part.kind(), NAME_REF | PATH_EXPR)
+        || part.kind() == USAGE
+            && part
+                .children_with_tokens()
+                .all(|it| it.kind().is_trivia() || matches!(it.kind(), NAME | REFERENCES))
 }
 
 /// Whether the word stands before an end of a connector.

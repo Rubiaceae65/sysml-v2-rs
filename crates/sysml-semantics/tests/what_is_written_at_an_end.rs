@@ -442,3 +442,32 @@ fn a_count_nobody_wrote_is_told_from_one_that_is_written() {
         assert_eq!(got, written, "{connector}");
     }
 }
+
+/// `connection connect [1] a to b;` counts the first end, and `end connect [1] part x;` names a cross feature by a word
+/// that is reserved; so does `of accept [2] : T` the payload of a flow.
+#[test]
+fn a_reserved_word_is_no_name_before_a_count() {
+    for (text, told) in [
+        ("connection connect [1] near to far;", 0),
+        ("connection connect [1] n ::> near to far;", 0),
+        (
+            "connection def C { end connect [1] part x : D; end part y : D; }",
+            1,
+        ),
+        (
+            "connection def C { end to [1] part x : D; end part y : D; }",
+            1,
+        ),
+        ("flow f of accept [2] : D from near.q to far.q;", 1),
+        ("flow f of 'accept' [2] : D from near.q to far.q;", 0),
+        ("flow f of true [2] : D from near.q to far.q;", 1),
+        ("flow f of [2] D from near.q to far.q;", 0),
+    ] {
+        let read = sysml_syntax::parse(&format!("package P {{ {PARTS} {text} }}"));
+        let words = read
+            .errors()
+            .iter()
+            .filter(|it| it.message.contains("is reserved"));
+        assert_eq!(words.count(), told, "{text}: {:?}", read.errors());
+    }
+}

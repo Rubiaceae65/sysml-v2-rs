@@ -1865,6 +1865,16 @@ impl Parser<'_> {
                     self.payload_part();
                     operand = true;
                 }
+                // `flow of true [2] : T`: a payload has a name there, and no
+                // value, which `true [2]` would be
+                OF_KW
+                    if self.carries_payload
+                        && matches!(self.nth(1), TRUE_KW | FALSE_KW | NULL_KW) =>
+                {
+                    self.bump();
+                    self.keyword_as_name();
+                    operand = true;
+                }
                 // `accept S;` waits for an `S`: `PayloadFeature = ... |
                 // OwnedFeatureTyping OwnedMultiplicity?`. A lone name is the
                 // type, since naming the payload takes the `:` (or a value)
